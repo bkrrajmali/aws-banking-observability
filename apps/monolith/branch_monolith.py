@@ -152,8 +152,17 @@ class Handler(BaseHTTPRequestHandler):
                     status = self._send(503, {"status": "unavailable", "error": "database_unreachable", "detail": str(exc).strip().splitlines()[0][:200], "request_id": self.request_id})
             elif path == "/api/summary":
                 try:
-                    rows = query("SELECT account_no, holder, product, balance_inr::text AS balance_inr, status FROM branch.accounts ORDER BY account_no")
-                    status = self._send(200, {"status": "ok", "accounts": rows})
+                    rows = query("SELECT account_no, holder, product, balance_inr::text AS balance_inr, status FROM branch.accounts ORDER BY balance_inr DESC LIMIT 12")
+                    totals = query("SELECT count(*)::int AS account_count, coalesce(sum(balance_inr), 0)::text AS deposits_inr FROM branch.accounts")[0]
+                    txns = query(
+                        "SELECT txn_id, account_no, txn_type, amount_inr::text AS amount_inr, channel, created_at::text AS created_at "
+                        "FROM branch.transactions ORDER BY created_at DESC, txn_id DESC LIMIT 10"
+                    )
+                    today = query(
+                        "SELECT count(*)::int AS txns_today, coalesce(sum(amount_inr), 0)::text AS value_today_inr "
+                        "FROM branch.transactions WHERE created_at >= date_trunc('day', now()) - interval '1 day'"
+                    )[0]
+                    status = self._send(200, {"status": "ok", "accounts": rows, **totals, "transactions": txns, **today})
                 except psycopg2.Error as exc:
                     error = type(exc).__name__
                     status = self._send(503, {"status": "unavailable", "error": "database_unreachable"})

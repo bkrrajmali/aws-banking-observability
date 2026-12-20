@@ -14,3 +14,4 @@ output "metric_namespace" { value = local.metric_ns }
 output "alarm_prefix" { value = var.project }
 output "dashboard_urls" { value = local.dash_url }
 output "dashboard_url" { value = local.dash_url.overview }
+output "artifacts_bucket" { value = aws_s3_bucket.artifacts.id }

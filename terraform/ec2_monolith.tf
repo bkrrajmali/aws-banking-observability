@@ -32,7 +32,6 @@ locals {
     "systemd/branch-healthcheck.service",
     "systemd/branch-healthcheck.timer",
   ]
-  monolith_hash = sha1(join("", [for f in local.monolith_files : filesha1("${local.monolith_src}/${f}")]))
 
   monolith_log_groups = {
     app         = "/${local.name}/ec2/branch-monolith/app"
@@ -113,13 +112,14 @@ module "monolith" {
   volume_size                 = var.monolith.volume_size
   metadata_hop_limit          = 1 # also turns on IMDSv2-only
 
-  # user_data runs at first boot only. After changing apps/monolith, roll it out with:
+  # user_data runs at first boot only. After changing apps/monolith, push the new
+  # files with scripts/01-deploy-infra.sh, then load them with scripts/06-refresh-monolith.sh
+  # (no instance restart). To rebuild from scratch instead:
   #   terraform apply -replace='module.monolith.aws_instance.this'
   user_data = templatefile("${path.module}/templates/ec2_user_data.sh.tftpl", {
     region           = var.region
     bucket           = aws_s3_bucket.artifacts.id
     metric_namespace = local.metric_ns
-    artifact_hash    = local.monolith_hash
     log_group_app    = local.monolith_log_groups.app
     log_group_pg     = local.monolith_log_groups.postgresql
     log_group_hc     = local.monolith_log_groups.healthcheck

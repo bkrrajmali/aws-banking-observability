@@ -1,5 +1,6 @@
 #!/bin/bash
-# Kestrel Bank branch monolith bootstrap (Amazon Linux 2023). artifact_hash=${artifact_hash}
+# Kestrel Bank branch monolith bootstrap (Amazon Linux 2023).
+# Runs at first boot only. Later code/data changes: scripts/06-refresh-monolith.sh
 set -euxo pipefail
 exec > >(tee -a /var/log/user-data.log) 2>&1
 

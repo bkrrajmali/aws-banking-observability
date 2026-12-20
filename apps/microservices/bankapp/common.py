@@ -204,6 +204,20 @@ class Database:
         elapsed = (time.perf_counter() - started) * 1000
         return (dict(row) if row else None), elapsed
 
+    def query_all(self, sql: str, params: tuple) -> tuple[list[dict], float]:
+        from psycopg2.extras import RealDictCursor
+
+        started = time.perf_counter()
+        conn = self._conn()
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(sql, params)
+                rows = [dict(r) for r in cur.fetchall()]
+        except (self._psycopg2.OperationalError, self._psycopg2.InterfaceError):
+            conn.close()
+            raise
+        return rows, (time.perf_counter() - started) * 1000
+
     def ping(self) -> bool:
         try:
             self.query_one("SELECT 1 AS ok", ())

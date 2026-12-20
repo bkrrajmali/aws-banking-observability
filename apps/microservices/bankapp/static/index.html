@@ -37,6 +37,9 @@
   .orders{display:flex;gap:8px;flex-wrap:wrap}
   .chip{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:8px 12px;cursor:pointer;text-align:left;font:inherit;color:inherit;transition:.15s}
   .chip small{display:block;color:var(--ink-3);font-size:11px;font-family:var(--mono)}
+  .lookup{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  .lookup input{font:14px var(--mono);padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);width:220px}
+  .lookup button{font:600 13px var(--sans);padding:8px 12px;border-radius:10px;border:1px solid var(--ink);background:var(--card);cursor:pointer}
   .chip:hover{border-color:#CFC6B4} .chip[aria-pressed=true]{border-color:var(--teal);background:var(--teal-2);box-shadow:inset 0 0 0 1px var(--teal)}
 
   .grid{display:grid;grid-template-columns:7fr 5fr;gap:20px;align-items:start}
@@ -62,6 +65,13 @@
   .t-Signature{background:linear-gradient(135deg,#13213A 0%,#24395E 60%,#B8914A 160%)}
   .t-Business{background:linear-gradient(135deg,#1F2A2E 0%,#3A4A4F 60%,#5E8C7A 150%)}
   .t-Infinite{background:linear-gradient(135deg,#0B0B0C 0%,#2A2620 60%,#C9A45C 170%)}
+  .t-Classic{background:linear-gradient(135deg,#1E4D8C 0%,#3C78C2 60%,#9CC3EE 140%)}
+  .t-Gold{background:linear-gradient(135deg,#7A5A12 0%,#B58A2A 60%,#F1D48A 140%)}
+  .t-Starter{background:linear-gradient(135deg,#5B2A86 0%,#8A4FBF 60%,#D3B6F0 140%)}
+  .t-Corporate{background:linear-gradient(135deg,#2B2F36 0%,#4A515C 60%,#A7B0BC 150%)}
+  .t-Prepaid{background:linear-gradient(135deg,#0E5E6F 0%,#1F8FA3 60%,#9FDCE6 140%)}
+  .t-Rural{background:linear-gradient(135deg,#2F5D1E 0%,#4F8A33 60%,#B9DC9A 140%)}
+  .cc{background-color:#1F3A5F}
   .pname{font-family:var(--serif);font-size:26px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
   .muted{color:var(--ink-2)} .tiny{font-size:12px;color:var(--ink-3)}
   .features{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px}
@@ -139,7 +149,14 @@
       <h1>Review &amp; confirm card issuance</h1>
       <p>Every checkout passes through five services: gateway, orders, customers, catalog and inventory. The trace panel shows how long each hop takes.</p>
     </div>
-    <div class="orders" id="orderChips" role="group" aria-label="Seeded orders"></div>
+    <div>
+      <div class="orders" id="orderChips" role="group" aria-label="Recent orders"></div>
+      <form class="lookup" id="lookup">
+        <input id="orderInput" placeholder="Any order ID, e.g. ORD-1250" aria-label="Order ID" autocomplete="off">
+        <button type="submit">Check out</button>
+        <span class="tiny" id="orderTotal"></span>
+      </form>
+    </div>
   </section>
 
   <div class="grid">
@@ -232,7 +249,7 @@
 
 <script>
 (() => {
-  const ORDERS = [
+  let ORDERS = [
     {id:"ORD-1001", who:"Aarav Sharma"}, {id:"ORD-1002", who:"Diya Iyer"},
     {id:"ORD-1003", who:"Kabir Mehta"}, {id:"ORD-1004", who:"Ananya Rao"}];
   const SLOW_MS = 2000;
@@ -290,7 +307,22 @@
 
   // ---------- rendering ----------
   function chips(){
-    $("orderChips").innerHTML = ORDERS.map(o => `<button class="chip" aria-pressed="${o.id===current}" data-order="${o.id}">${o.who}<small>${o.id}</small></button>`).join("");
+    const list = ORDERS.some(o => o.id === current) ? ORDERS : [{id: current, who: current}, ...ORDERS].slice(0, 9);
+    $("orderChips").innerHTML = list.map(o => `<button class="chip" aria-pressed="${o.id===current}" data-order="${o.id}">${o.who}<small>${o.id}</small></button>`).join("");
+  }
+  async function loadOrders(){
+    // Live: recent orders straight from the orders schema in RDS (dummy data included).
+    if (demo) { $("orderTotal").textContent = "Demo data: 4 orders"; return; }
+    try {
+      const r = await fetch("api/orders?limit=8", {headers:{"Accept":"application/json"}});
+      if (!(r.headers.get("content-type") || "").includes("application/json")) throw new Error("no backend");
+      const b = await r.json();
+      if (Array.isArray(b.orders) && b.orders.length) {
+        ORDERS = b.orders.map(o => ({id: o.order_id, who: o.sku.replace("CARD-", "")}));
+        $("orderTotal").textContent = `${b.total.toLocaleString("en-IN")} orders in RDS`;
+        chips();
+      }
+    } catch (e) { /* keep the built-in list */ }
   }
   function setLive(state, text){ $("liveDot").className = "dot " + state; $("liveText").textContent = text; }
 
@@ -321,7 +353,7 @@
 
   function renderFail(r){
     const b = r.body || {};
-    $("alertTitle").textContent = b.dependency ? `Checkout unavailable — ${b.dependency} is not responding` : `Checkout failed (HTTP ${r.status})`;
+    $("alertTitle").textContent = r.status === 404 ? `Order ${current} was not found` : b.dependency ? `Checkout unavailable — ${b.dependency} is not responding` : `Checkout failed (HTTP ${r.status})`;
     $("alertBody").textContent = `The ${b.service || "gateway"} service returned ${b.error || "an error"}${b.detail ? " (" + b.detail + ")" : ""}. Search Logs Insights for the request ID below to follow it through every service.`;
     $("alert").classList.add("show");
     $("stBadge").textContent = "Unknown"; $("stBadge").className = "badge bad";
@@ -384,7 +416,11 @@
     sim = sim === b.dataset.sim ? null : b.dataset.sim;
     document.querySelectorAll("[data-sim]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.sim === sim))); run(); });
 
-  chips(); run();
+  $("lookup").addEventListener("submit", e => { e.preventDefault(); const v = $("orderInput").value.trim().toUpperCase();
+    if (!v) return; if (demo && !D.orders[v]) { $("orderTotal").textContent = "Demo data has ORD-1001 to ORD-1004 only"; return; }
+    current = v; chips(); run(); });
+
+  chips(); loadOrders(); run();
 })();
 </script>
 </body>

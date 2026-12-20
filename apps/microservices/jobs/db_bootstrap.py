@@ -174,6 +174,11 @@ def main() -> int:
             for stmt in role_sql(local, os.environ.get("LOCAL_ROLE_PASSWORD", "local-dev-only")):
                 cur.execute(stmt)
             cur.execute(SEED)
+            dummy = {}
+            if os.environ.get("SEED_DUMMY_DATA", "true").lower() == "true":
+                from jobs.dummy_data import load
+
+                dummy = load(cur, int(os.environ.get("SEED_CUSTOMERS", "500")), int(os.environ.get("SEED_ORDERS", "5000")))
             cur.execute(
                 "SELECT (SELECT count(*) FROM orders.card_orders), (SELECT count(*) FROM customers.account_holders), "
                 "(SELECT count(*) FROM catalog.card_products), (SELECT count(*) FROM inventory.card_stock)"
@@ -182,7 +187,7 @@ def main() -> int:
         finally:
             cur.execute("SELECT pg_advisory_unlock(424242)")
     conn.close()
-    log("bootstrap complete", orders=o, customers=c, products=p, stock_rows=s, mode="local" if local else "rds-iam")
+    log("bootstrap complete", orders=o, customers=c, products=p, stock_rows=s, mode="local" if local else "rds-iam", **dummy)
     return 0
 
 

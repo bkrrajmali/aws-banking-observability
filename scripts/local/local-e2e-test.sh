@@ -40,8 +40,10 @@ cd "$ROOT/apps/microservices"
 for i in 1 2; do
   BOOTSTRAP_MODE=local MASTER_USER=bankadmin MASTER_PASSWORD=x LOCAL_ROLE_PASSWORD=local-dev-only python3 -m jobs.db_bootstrap | tail -1
 done
-rows=$("${PSQL[@]}" -d bankdb -tAc "select count(*) from orders.card_orders")
-[ "$rows" = 4 ] && ok "seed rows stable after 2 runs (orders=$rows)" || bad "orders rows=$rows"
+counts=$("${PSQL[@]}" -d bankdb -tAc "select (select count(*) from customers.account_holders)||' '||(select count(*) from catalog.card_products)||' '||(select count(*) from orders.card_orders)||' '||(select count(*) from inventory.card_stock)")
+[ "$counts" = "500 12 5000 12" ] && ok "dummy data stable after 2 runs: customers products orders stock = $counts" || bad "counts=$counts"
+canary_row=$("${PSQL[@]}" -d bankdb -tAc "select customer_id||' '||sku from orders.card_orders where order_id='ORD-1001'")
+[ "$canary_row" = "CUST-001 CARD-PLAT-RWD" ] && ok "ORD-1001 unchanged (canary order)" || bad "ORD-1001 changed: $canary_row"
 denied=$(psql "postgresql://svc_catalog:local-dev-only@127.0.0.1:$PGPORT_LOCAL/bankdb" -tAc "select count(*) from customers.account_holders" 2>&1 || true)
 [[ "$denied" == *"permission denied"* ]] && ok "schema isolation: svc_catalog cannot read customers schema" || bad "svc_catalog read customers: $denied"
 
@@ -71,6 +73,11 @@ done
 code=$(curl -s -o /dev/null -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-1004")
 [ "$code" = 200 ] && [ "$(curl -s '127.0.0.1:18080/checkout?order_id=ORD-1004' | jq -r .checkout_status)" = WAITLISTED ] && ok "out-of-stock order -> WAITLISTED" || bad "ORD-1004 handling"
 html=$(curl -s 127.0.0.1:18080/); [[ "$html" == *"Kestrel Bank"* ]] && ok "gateway serves the web app at /" || bad "web app not served"
+ol=$(curl -s "127.0.0.1:18080/api/orders?limit=8")
+echo "$ol" | jq -e '.total == 5000 and (.orders|length) == 8 and .orders[0].order_id == "ORD-1001"' >/dev/null && ok "/api/orders lists dummy orders (total 5000, ORD-1001 first)" || bad "api/orders: $(echo "$ol" | head -c 200)"
+code=$(curl -s -o "$WORK/r.json" -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-4321")
+[ "$code" = 200 ] && ok "checkout of a dummy order ORD-4321 -> $(jq -r .checkout_status "$WORK/r.json")" || bad "dummy checkout $code"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-999999")" = 404 ] && ok "unknown order -> 404" || bad "unknown order not 404"
 
 step "Canary (dry-run metrics)"
 CHECKOUT_URL="http://127.0.0.1:18080/checkout?order_id=ORD-1001" METRICS_DRY_RUN=1 python3 -m jobs.checkout_canary > "$WORK/canary.out" && ok "canary PASS" || bad "canary failed"
@@ -99,7 +106,10 @@ PGHOST=127.0.0.1 PGPORT=$PGPORT_LOCAL PGUSER=branchapp PGPASSWORD=branch PORT=18
   python3 "$ROOT/apps/monolith/branch_monolith.py" >/dev/null 2>&1 & PIDS+=($!)
 for _ in $(seq 1 50); do curl -sf 127.0.0.1:18090/healthz >/dev/null && break; sleep 0.2; done
 [ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 200 ] && ok "monolith /stock 200" || bad "monolith /stock"
-curl -s 127.0.0.1:18090/stock | jq -c '{branch: .branch.name, cash_total_inr, cassettes: (.atm_cassettes|length)}'
+curl -s 127.0.0.1:18090/stock | jq -c '{branch: .branch.name, cash_total_inr, cassettes: (.atm_cassettes|length), cards: (.card_stock|length)}'
+st=$(curl -s 127.0.0.1:18090/stock); [ "$(echo "$st" | jq '[.atm_cassettes[].atm_id]|unique|length')" = 20 ] && [ "$(echo "$st" | jq '.card_stock|length')" = 8 ] && ok "monolith: 20 ATMs, 8 card types" || bad "monolith stock counts"
+sm=$(curl -s 127.0.0.1:18090/api/summary); echo "$sm" | jq -e '.account_count == 240 and (.accounts|length) == 12 and (.transactions|length) == 10' >/dev/null && ok "monolith: 240 accounts, top 12 + 10 recent transactions" || bad "summary: $(echo "$sm" | head -c 200)"
+txc=$(PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -tAc "select count(*) from branch.transactions"); [ "$txc" = 2500 ] && ok "monolith: 2500 teller transactions" || bad "transactions=$txc"
 cat > "$WORK/hc.env" <<EOF
 PORT=18090
 PGHOST=127.0.0.1

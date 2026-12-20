@@ -18,3 +18,7 @@ data:
   GATEWAY_TIMEOUT_SECONDS: "8"
   INVENTORY_SQL_DELAY_SECONDS: "0"
   LOG_LEVEL: "INFO"
+  # Dummy data loaded by the db-bootstrap Job (idempotent; ORD-1001/CUST-001 never change)
+  SEED_DUMMY_DATA: "true"
+  SEED_CUSTOMERS: "500"
+  SEED_ORDERS: "5000"

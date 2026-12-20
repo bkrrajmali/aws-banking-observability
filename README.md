@@ -154,7 +154,7 @@ aws-banking-observability/
 │   └── templates/service.yaml.tpl     ← rendered into 5 Deployments + 5 Services
 ├── scripts/
 │   ├── lib.sh  00-check-prereqs.sh  01-deploy-infra.sh  02-build-and-push.sh
-│   ├── 03-deploy-k8s.sh  04-validate.sh  05-open-apps.sh  99-teardown.sh
+│   ├── 03-deploy-k8s.sh  04-validate.sh  05-open-apps.sh  06-refresh-monolith.sh  99-teardown.sh
 │   ├── drills/drill-1-inventory-down.sh  drill-2-inventory-latency.sh  drill-3-ec2-postgres-stop.sh
 │   └── local/local-e2e-test.sh        ← AWS-free end-to-end test (30 checks)
 └── local/docker-compose.yaml          ← laptop stack without AWS
@@ -250,6 +250,21 @@ scripts/04-validate.sh
 This runs checks in 9 groups: workloads and instrumentation, the checkout payload, request-ID propagation across all 5 services, Container Insights and logs, Application Signals and X-Ray, synthetic metrics for both apps, the EC2 services/agent/logs via SSM, the RDS monitoring config, and alarms/SNS.
 
 ---
+
+## 4.6 Dummy data
+
+Both databases are filled with fictional, deterministic dummy data. Every run produces the same rows, and re-running only updates them.
+
+| Database | Data |
+|---|---|
+| RDS (EKS app) | 500 customers, 12 card products (+ stock), 5,000 card orders across 5 channels and 30 days |
+| EC2 local PostgreSQL | 1 branch, 20 ATMs (60 cassettes), 8 card types, 240 accounts, 2,500 teller transactions |
+
+- `ORD-1001` / `CUST-001` / `CARD-PLAT-RWD` never change, so the checkout canary keeps passing.
+- **EKS sizes:** set `SEED_CUSTOMERS`, `SEED_ORDERS` and `SEED_DUMMY_DATA` in `k8s/02-configmap.yaml`, then re-run `scripts/03-deploy-k8s.sh`, which re-runs the bootstrap Job.
+- **EC2 data:** lives in `apps/monolith/seed.sql`. Load changes with `scripts/01-deploy-infra.sh`, then `scripts/06-refresh-monolith.sh`, with no instance restart.
+- **Card checkout app:** lists recent orders and checks out any order ID you type, for example `ORD-4321`.
+- **Branch app:** shows all ATMs, total accounts and deposits, and the latest teller transactions.
 
 ## 5. Why an end-to-end check *and* `/healthz`?
 

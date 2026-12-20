@@ -33,6 +33,13 @@ def register_gateway(app: Flask) -> None:
     def index():
         return send_from_directory(app.static_folder, "index.html")
 
+    @app.get("/api/orders")
+    def list_orders():
+        # Recent orders for the web app's order picker (and quick dummy-data checks).
+        limit = min(max(int(request.args.get("limit", "12")), 1), 100)
+        body, _ = call_service("orders", f"{orders_url}/orders?limit={limit}", gateway_timeout)
+        return jsonify(body)
+
     @app.get("/checkout")
     def checkout():
         order_id = request.args.get("order_id", "ORD-1001")
@@ -56,6 +63,17 @@ def register_gateway(app: Flask) -> None:
 # --------------------------------------------------------------------------- orders
 def register_orders(app: Flask, db: Database) -> None:
     customers_url, catalog_url, inventory_url = _url("customers"), _url("catalog"), _url("inventory")
+
+    @app.get("/orders")
+    def recent_orders():
+        limit = min(max(int(request.args.get("limit", "12")), 1), 100)
+        rows, _ = db.query_all(
+            "SELECT order_id, customer_id, sku, quantity, channel, created_at::text AS created_at FROM orders.card_orders "
+            "ORDER BY (order_id = 'ORD-1001') DESC, created_at DESC LIMIT %s",
+            (limit,),
+        )
+        total, _ = db.query_one("SELECT count(*)::int AS n FROM orders.card_orders", ())
+        return jsonify(orders=rows, total=total["n"])
 
     @app.get("/orders/<order_id>/summary")
     def order_summary(order_id: str):

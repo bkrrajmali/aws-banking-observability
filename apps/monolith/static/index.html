@@ -36,6 +36,13 @@
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
   .panel h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin:0 0 14px;font-weight:600;display:flex;justify-content:space-between}
   .atm{margin-bottom:16px} .atm:last-child{margin-bottom:0}
+  .atmhead,.atmrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 120px;gap:12px;align-items:center;font-size:12.5px;padding:7px 0;border-top:1px solid var(--line)}
+  .atmhead{border-top:0;color:var(--ink-3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding-top:0}
+  .atmrow .loc{color:var(--ink-3)}
+  .minis{display:flex;gap:6px}
+  .mini{flex:1;height:8px;background:#0C1626;border:1px solid #1C2A42;border-radius:5px;overflow:hidden}
+  .mini i{display:block;height:100%;background:linear-gradient(90deg,var(--teal),#7FD8CB)} .mini i.low{background:linear-gradient(90deg,var(--warn),#F3D08A)}
+  #atms{max-height:520px;overflow:auto}
   .atm .hd{display:flex;justify-content:space-between;margin-bottom:8px;font-weight:600}
   .bar{display:grid;grid-template-columns:52px 1fr 110px;gap:10px;align-items:center;font-size:12px;margin:6px 0}
   .track{height:10px;background:#0C1626;border-radius:6px;overflow:hidden;border:1px solid #1C2A42}
@@ -86,7 +93,7 @@
   <div class="tiles">
     <div class="tile" id="tProc"><div class="k">Process · /healthz</div><div class="v" id="vProc">—</div><div class="s" id="sProc">—</div></div>
     <div class="tile" id="tDb"><div class="k">Database · /stock</div><div class="v" id="vDb">—</div><div class="s" id="sDb">—</div></div>
-    <div class="tile"><div class="k">Cash in ATMs</div><div class="v" id="vCash">—</div><div class="s" id="sCash">2 machines</div></div>
+    <div class="tile"><div class="k">Cash in ATMs</div><div class="v" id="vCash">—</div><div class="s" id="sCash">—</div></div>
     <div class="tile"><div class="k">Cards to reorder</div><div class="v" id="vReorder">—</div><div class="s">at or below reorder level</div></div>
   </div>
 
@@ -111,8 +118,10 @@
         <div class="sim" id="sim"><button type="button" id="simBtn" aria-pressed="false">Drill 3 · Stop local PostgreSQL</button></div></div>
     </div>
   </div>
-  <div class="panel" style="margin-top:14px" id="acctPanel"><h2>Branch accounts</h2>
+  <div class="panel" style="margin-top:14px" id="acctPanel"><h2><span>Branch accounts · top 12 by balance</span><span id="acctTotal"></span></h2>
     <table><thead><tr><th>Account</th><th>Holder</th><th>Product</th><th style="text-align:right">Balance</th><th style="text-align:right">Status</th></tr></thead><tbody id="accts"></tbody></table></div>
+  <div class="panel" style="margin-top:14px" id="txnPanel"><h2><span>Recent teller transactions</span><span id="txnToday"></span></h2>
+    <table><thead><tr><th>When</th><th>Account</th><th>Type</th><th>Channel</th><th style="text-align:right">Amount</th></tr></thead><tbody id="txns"></tbody></table></div>
   <footer>Fictional bank · synthetic data · AWS observability training lab</footer>
 </div>
 <script>
@@ -123,8 +132,11 @@
   let demo = isStatic, pgDown = false, started = Date.now();
   const DEMO = {
     branch:{branch_code:"KSTL0001042",name:"Andheri West Branch",city:"Mumbai",ifsc:"KSTL0001042"},
-    atm:[["ATM-AW-01","Lobby",500,1850],["ATM-AW-01","Lobby",200,1420],["ATM-AW-01","Lobby",100,640],["ATM-AW-02","Drive-through",500,920],["ATM-AW-02","Drive-through",200,2210],["ATM-AW-02","Drive-through",100,300]],
-    cards:[["Credit · Platinum Rewards",140,50],["Debit · Classic",420,100],["Debit · Platinum",85,100],["Prepaid · Forex",36,40]],
+    atm:(() => { const locs=["Metro station","Mall food court","Railway station","Hospital lobby","College campus","Bus depot","Tech park","Airport arrivals","Market road","Petrol pump"];
+      const rows=[["ATM-AW-01","Lobby",500,1850],["ATM-AW-01","Lobby",200,1420],["ATM-AW-01","Lobby",100,640],["ATM-AW-02","Drive-through",500,920],["ATM-AW-02","Drive-through",200,2210],["ATM-AW-02","Drive-through",100,300]];
+      for (let a=3;a<=20;a++) for (const d of [500,200,100]) rows.push([`ATM-AW-${String(a).padStart(2,"0")}`, `${locs[a%10]} ${a}`, d, ((a*7+d/100*13)*97)%2300+120]);
+      return rows; })(),
+    cards:[["Corporate · Travel",18,25],["Credit · Everyday Cashback",260,80],["Credit · Fuel Saver",44,50],["Credit · Platinum Rewards",140,50],["Debit · Classic",420,100],["Debit · Platinum",85,100],["Debit · Student Starter",510,120],["Prepaid · Forex",36,40]],
     accts:[["CA-1042-000027","Shreeji Traders LLP","Current Account Pro","2479900.00","ACTIVE"],["FD-1042-000391","Rohan D'Souza","Fixed Deposit 1Y @ 7.1%","500000.00","ACTIVE"],["SB-1042-000118","Meera Kulkarni","Savings Max","184250.75","ACTIVE"],["SB-1042-000406","Ishaan Verma","Savings Zero Balance","8420.10","KYC_REVIEW"]]
   };
   const fake = (status, body) => ({status, body, ms: Math.round(2 + Math.random()*8)});
@@ -134,7 +146,10 @@
     if (path === "/stock"){ const a = DEMO.atm.map(([atm_id,location,denomination,notes_loaded]) => ({atm_id,location,denomination,notes_loaded,notes_capacity:2500,fill_pct:Math.round(notes_loaded/25*10)/10,value_inr:denomination*notes_loaded}));
       return fake(200,{status:"ok",branch:DEMO.branch,atm_cassettes:a,card_stock:DEMO.cards.map(([card_type,units_on_hand,reorder_level])=>({card_type,units_on_hand,reorder_level,reorder:units_on_hand<=reorder_level})),cash_total_inr:a.reduce((s,c)=>s+c.value_inr,0),db_latency_ms:Math.round((1+Math.random()*3)*10)/10}); }
     if (path === "/api/dbstats") return fake(200,{status:"ok",version:"16.8",connections:3+Math.round(Math.random()*4),max_connections:100,connections_used_pct:0,longest_query_s:Math.round(Math.random()*4)/10,cache_hit_pct:99.2+Math.round(Math.random()*7)/10,deadlocks_total:0,db_size_bytes:8123456+Math.round(Math.random()*20000),uptime_s:Math.round((Date.now()-started)/1000)+259200});
-    return fake(200,{status:"ok",accounts:DEMO.accts.map(([account_no,holder,product,balance_inr,status])=>({account_no,holder,product,balance_inr,status}))});
+    const t0 = Date.now();
+    const txns = [["CASH_DEPOSIT","teller",45000],["CASH_WITHDRAWAL","atm",8000],["NEFT_OUT","teller",125000],["CHEQUE_DEPOSIT","branch-kiosk",62300],["DD_ISSUE","teller",15000],["CASH_DEPOSIT","teller",9200]]
+      .map(([txn_type,channel,amt],i)=>({txn_id:1500-i,account_no:DEMO.accts[i%4][0],txn_type,channel,amount_inr:String(amt),created_at:new Date(t0-i*1380000).toISOString()}));
+    return fake(200,{status:"ok",accounts:DEMO.accts.map(([account_no,holder,product,balance_inr,status])=>({account_no,holder,product,balance_inr,status})),account_count:240,deposits_inr:"312480570.85",transactions:txns,txns_today:83,value_today_inr:"5148200.00"});
   }
   async function get(path){
     if (!demo){ try { const t = performance.now(); const r = await fetch(path,{cache:"no-store"}); if (!(r.headers.get("content-type")||"").includes("application/json")) throw new Error("no backend"); return {status:r.status, body: await r.json().catch(()=>({})), ms: Math.round(performance.now()-t)}; } catch(e){ demo = true; } }
@@ -152,7 +167,7 @@
     $("tDb").className = "tile " + (dbOk ? "ok":"bad"); $("vDb").textContent = dbOk ? "Ready" : "Unavailable";
     $("sDb").textContent = dbOk ? `HTTP 200 · query ${s.body.db_latency_ms} ms` : `HTTP ${s.status} · ${s.body.error||"error"}`;
     $("down").classList.toggle("show", procOk && !dbOk);
-    ["atmPanel","cardPanel","acctPanel","dbPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
+    ["atmPanel","cardPanel","acctPanel","dbPanel","txnPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
     if (d.status === 200) renderDb(d.body);
     $("dot").className = "dot " + (procOk && dbOk ? "ok":"bad"); $("overall").textContent = procOk && dbOk ? "Branch healthy" : (procOk ? "Degraded · database down" : "Branch offline");
     if (last.proc !== procOk) event(`/healthz → ${h.status}`, !procOk);
@@ -164,9 +179,18 @@
     $("vCash").textContent = inr(b.cash_total_inr); $("dbms").textContent = `${b.db_latency_ms} ms`;
     const reorder = b.card_stock.filter(c => c.reorder).length; $("vReorder").textContent = reorder;
     const byAtm = {}; b.atm_cassettes.forEach(c => (byAtm[c.atm_id] ||= {loc:c.location, rows:[]}).rows.push(c));
-    $("atms").innerHTML = Object.entries(byAtm).map(([id,{loc,rows}]) => `<div class="atm"><div class="hd"><span>${id} <span style="color:var(--ink-3);font-weight:400">· ${loc}</span></span><span class="num">${inr(rows.reduce((s,r)=>s+r.value_inr,0))}</span></div>
-      ${rows.map(r => `<div class="bar"><span>₹${r.denomination}</span><div class="track"><div class="fill ${r.fill_pct<30?"low":""}" style="width:${r.fill_pct}%"></div></div><span class="num">${r.notes_loaded.toLocaleString("en-IN")} notes · ${r.fill_pct}%</span></div>`).join("")}</div>`).join("");
+    const atmIds = Object.keys(byAtm);
+    $("sCash").textContent = `${atmIds.length} machines`;
+    const mini = r => `<span class="mini" title="₹${r.denomination}: ${r.notes_loaded.toLocaleString("en-IN")} notes (${r.fill_pct}%)"><i class="${r.fill_pct<30?"low":""}" style="width:${r.fill_pct}%"></i></span>`;
+    $("atms").innerHTML = `<div class="atmhead"><span>ATM</span><span>₹500 · ₹200 · ₹100</span><span class="num">Cash</span></div>` +
+      atmIds.map(id => { const {loc, rows} = byAtm[id]; const low = rows.some(r => r.fill_pct < 30);
+        return `<div class="atmrow"><span><b>${id}</b> <span class="loc">${loc}</span>${low?' <span class="tag warn">refill</span>':''}</span><span class="minis">${rows.map(mini).join("")}</span><span class="num">${inr(rows.reduce((t,r)=>t+r.value_inr,0))}</span></div>`; }).join("");
     $("cards").innerHTML = b.card_stock.map(c => `<tr><td>${c.card_type}</td><td class="r">${c.units_on_hand}</td><td class="r"><span class="tag ${c.reorder?"warn":"ok"}">${c.reorder?"Reorder":"OK"}</span></td></tr>`).join("");
+    if (a.status === 200) {
+      $("acctTotal").textContent = `${(a.body.account_count||0).toLocaleString("en-IN")} accounts · deposits ${inr(a.body.deposits_inr||0)}`;
+      $("txnToday").textContent = `${(a.body.txns_today||0).toLocaleString("en-IN")} in last 24 h · ${inr(a.body.value_today_inr||0)}`;
+      $("txns").innerHTML = (a.body.transactions||[]).map(t => `<tr><td style="font-family:var(--mono);font-size:12px">${new Date(t.created_at).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})}</td><td style="font-family:var(--mono);font-size:12px">${t.account_no}</td><td>${t.txn_type.replace(/_/g," ").toLowerCase()}</td><td style="color:var(--ink-2)">${t.channel}</td><td class="r">${inr(t.amount_inr)}</td></tr>`).join("");
+    }
     if (a.status === 200) $("accts").innerHTML = a.body.accounts.map(x => `<tr><td style="font-family:var(--mono);font-size:12px">${x.account_no}</td><td>${x.holder}</td><td style="color:var(--ink-2)">${x.product}</td><td class="r">${inr(x.balance_inr)}</td><td class="r"><span class="tag ${x.status==="ACTIVE"?"ok":"warn"}">${x.status.replace("_"," ")}</span></td></tr>`).join("");
   }
   function stat(id, value, pct, warn){ const el = $(id); el.querySelector(".v").textContent = value; el.classList.toggle("warn", !!warn); const m = el.querySelector(".meter i"); if (m) m.style.width = Math.max(2, Math.min(100, pct)) + "%"; }

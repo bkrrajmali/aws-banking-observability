@@ -37,3 +37,55 @@ INSERT INTO accounts VALUES
   ('SB-1042-000406','Ishaan Verma','Savings Zero Balance','8420.10','KYC_REVIEW')
 ON CONFLICT (account_no) DO UPDATE SET holder = EXCLUDED.holder, product = EXCLUDED.product,
   balance_inr = EXCLUDED.balance_inr, status = EXCLUDED.status;
+
+-- =========================== Dummy data ===================================
+-- Deterministic (no random()): re-running gives the same rows. Fictional people.
+
+-- 18 more ATMs (20 in total), 3 cassettes each
+INSERT INTO atm_cassettes
+SELECT 'ATM-AW-' || lpad(a::text, 2, '0'),
+       (ARRAY['Metro station','Mall food court','Railway station','Hospital lobby','College campus','Bus depot',
+              'Tech park','Airport arrivals','Market road','Petrol pump'])[1 + a % 10] || ' ' || a,
+       d, ((a * 7 + d / 100 * 13) * 97) % 2300 + 120, 2500
+FROM generate_series(3, 20) AS a, (VALUES (500), (200), (100)) AS den(d)
+ON CONFLICT (atm_id, denomination) DO UPDATE SET location = EXCLUDED.location,
+  notes_loaded = EXCLUDED.notes_loaded, notes_capacity = EXCLUDED.notes_capacity;
+
+-- Four more card types (8 in total)
+INSERT INTO card_stock VALUES
+  ('Credit · Everyday Cashback', 260, 80), ('Credit · Fuel Saver', 44, 50),
+  ('Debit · Student Starter', 510, 120), ('Corporate · Travel', 18, 25)
+ON CONFLICT (card_type) DO UPDATE SET units_on_hand = EXCLUDED.units_on_hand, reorder_level = EXCLUDED.reorder_level;
+
+-- 236 more branch accounts (240 in total)
+INSERT INTO accounts
+SELECT (ARRAY['SB','CA','FD','RD'])[1 + n % 4] || '-1042-' || lpad((1000 + n)::text, 6, '0'),
+       (ARRAY['Aarav','Diya','Kabir','Meera','Rohan','Sneha','Ishaan','Tanvi','Varun','Zoya','Nikhil','Pooja'])[1 + n % 12]
+         || ' ' || (ARRAY['Sharma','Iyer','Mehta','Rao','Patel','Nair','Gupta','Kulkarni','Das','Joshi','Shetty'])[1 + (n * 7) % 11],
+       (ARRAY['Savings Max','Current Account Pro','Fixed Deposit 1Y @ 7.1%','Recurring Deposit 2Y'])[1 + n % 4],
+       round(((n * 7919) % 2500000 + 500)::numeric * (CASE WHEN n % 4 = 1 THEN 4 ELSE 1 END), 2),
+       CASE WHEN n % 17 = 0 THEN 'KYC_REVIEW' WHEN n % 29 = 0 THEN 'DORMANT' ELSE 'ACTIVE' END
+FROM generate_series(1, 236) AS n
+ON CONFLICT (account_no) DO UPDATE SET holder = EXCLUDED.holder, product = EXCLUDED.product,
+  balance_inr = EXCLUDED.balance_inr, status = EXCLUDED.status;
+
+-- Teller transactions: 2,500 over the last 30 days
+CREATE TABLE IF NOT EXISTS transactions (
+  txn_id     bigint PRIMARY KEY,
+  account_no text NOT NULL REFERENCES accounts (account_no),
+  txn_type   text NOT NULL,
+  amount_inr numeric(14,2) NOT NULL,
+  channel    text NOT NULL,
+  created_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS transactions_created_at ON transactions (created_at DESC);
+
+INSERT INTO transactions
+SELECT n,
+       (SELECT account_no FROM accounts ORDER BY account_no OFFSET (n * 31) % (SELECT count(*) FROM accounts) LIMIT 1),
+       (ARRAY['CASH_DEPOSIT','CASH_WITHDRAWAL','CHEQUE_DEPOSIT','NEFT_OUT','DD_ISSUE'])[1 + n % 5],
+       round((((n * 104729) % 199000) + 500)::numeric, 2),
+       (ARRAY['teller','atm','teller','branch-kiosk'])[1 + n % 4],
+       date_trunc('day', now()) - make_interval(mins => (n * 29) % (30 * 24 * 60))
+FROM generate_series(1, 2500) AS n
+ON CONFLICT (txn_id) DO NOTHING;
