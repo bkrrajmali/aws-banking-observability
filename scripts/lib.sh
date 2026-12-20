@@ -3,6 +3,11 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Git Bash / MSYS2 on Windows: native tools (terraform.exe, docker, kubectl) don't
+# understand /c/... paths inside options like -chdir=, so use C:/... form.
+if command -v cygpath >/dev/null 2>&1; then
+  ROOT="$(cygpath -m "$ROOT")"
+fi
 TF_DIR="$ROOT/terraform"
 BUILD="$ROOT/build"
 NS=banking
