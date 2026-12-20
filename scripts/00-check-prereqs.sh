@@ -13,7 +13,7 @@ tfvars="$TF_DIR/terraform.tfvars"
 if grep -Eq '^[[:space:]]*alarm_email[[:space:]]*=[[:space:]]*""' "$tfvars"; then warn "observability.alarm_email is empty: no alarm emails will be sent"; else pass "alarm_email set"; fi
 if grep -Eq 'public_access_cidrs[[:space:]]*=[[:space:]]*\["0\.0\.0\.0/0"\]' "$tfvars"; then warn "eks.public_access_cidrs is 0.0.0.0/0: restrict it to your IP (curl -s https://checkip.amazonaws.com)"; else pass "EKS API restricted by public_access_cidrs"; fi
 git ls-remote --tags https://github.com/bkrrajmali/aws-terraform-modules 2>/dev/null | grep -q 'refs/tags/v1.3.0$' \
-  && pass "modules tag v1.3.0 exists" || fail "tag v1.3.0 not found in bkrrajmali/aws-terraform-modules: apply docs/0001 and docs/0002 patches, merge and push the tag (README section 4.2a)"
+  && pass "modules tag v1.3.0 exists" || fail "tag v1.3.0 not found in bkrrajmali/aws-terraform-modules (README section 4.2a)"
 docker buildx version >/dev/null 2>&1 && pass "docker buildx" || fail "docker buildx required"
 info "Checking AWS identity"
 if id=$(aws sts get-caller-identity --output json 2>/dev/null); then

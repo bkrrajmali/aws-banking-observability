@@ -202,24 +202,13 @@ observability = {
 
 ### 4.2a Terraform modules
 
-The infrastructure is built from your module library, [bkrrajmali/aws-terraform-modules](https://github.com/bkrrajmali/aws-terraform-modules), pinned to **`v1.3.0`**. This lab needs additions that the library doesn't have yet, delivered as two patches in `docs/`:
-- `0001-…patch`:
-  - `rds`: IAM DB auth, Enhanced Monitoring, Performance/Database Insights, log exports, parameter group, storage autoscaling, deletion protection, and a `resource_id` output.
-  - `eks-cluster`: control-plane logs with retention, and `public_access_cidrs`.
-  - All new inputs are optional and off by default.
-- `0002-…patch`: two new modules.
-  - **`cloudwatch-logging`**: log groups, saved queries and log-based metrics.
-  - **`cloudwatch-monitoring`**: SNS topic, metric and composite alarms, dashboard and X-Ray sampling rules.
+The infrastructure is built from the module library [bkrrajmali/aws-terraform-modules](https://github.com/bkrrajmali/aws-terraform-modules), pinned to **`v1.3.0`**. That release added what this lab needs:
+- **`rds`:** IAM DB auth, Enhanced Monitoring, Performance/Database Insights, log exports, a parameter group, storage autoscaling, deletion protection, and a `resource_id` output.
+- **`eks-cluster`:** control-plane logs with retention, and `public_access_cidrs`.
+- **`cloudwatch-logging`** (new): log groups, saved queries and log-based metrics.
+- **`cloudwatch-monitoring`** (new): SNS topic, metric and composite alarms, dashboard and X-Ray sampling rules.
 
-Release them once:
-```bash
-cd aws-terraform-modules
-git checkout -b feat/observability-options
-git am /path/to/docs/0001-*.patch /path/to/docs/0002-*.patch
-git push origin feat/observability-options     # open a PR, let validate.yml run, merge
-git checkout main && git pull && git tag v1.3.0 && git push origin v1.3.0
-```
-`scripts/00-check-prereqs.sh` fails until the `v1.3.0` tag exists.
+To move to a newer module release, change `?ref=v1.3.0` in the `source` lines and run `terraform init -upgrade`.
 
 | Module used | For |
 |---|---|
