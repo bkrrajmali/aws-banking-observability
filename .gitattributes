@@ -1,0 +1,5 @@
+# Most files here run on Linux (EC2 user data, systemd units, shell scripts,
+# containers). Keep LF line endings even on Windows checkouts.
+* text=auto eol=lf
+*.png binary
+*.zip binary
