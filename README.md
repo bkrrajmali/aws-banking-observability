@@ -266,6 +266,43 @@ Both databases are filled with fictional, deterministic dummy data. Every run pr
 - **Card checkout app:** lists recent orders and checks out any order ID you type, for example `ORD-4321`.
 - **Branch app:** shows all ATMs, total accounts and deposits, and the latest teller transactions.
 
+## 4.7 Making transactions
+
+**Card checkout (EKS): issue a card**
+
+Pick any order, or type one such as `ORD-1250`, then press **Issue card & pay**. Issuing runs as a small saga across services:
+1. **orders** checks KYC (customers) and the price (catalog).
+2. **inventory** reserves the card (row lock on the stock row).
+3. **orders** records the payment and marks the order `ISSUED` in one database transaction.
+4. If step 3 fails, orders tells inventory to release the card again, so stock never leaks.
+
+| Case | Result |
+|---|---|
+| Card issued | 201: payment ID, amount charged |
+| Already issued | 409 |
+| Out of stock (e.g. `ORD-1004`, Metal Elite) | 409 |
+| KYC not verified | 422 |
+| `ORD-1001` | 403: the canary's order, protected so monitoring keeps passing |
+
+- **API:** `POST /checkout {"order_id": "ORD-1250"}` and `GET /api/payments`.
+- **Permissions:** only `svc_orders` and `svc_inventory` can write; customers and catalog stay read-only.
+
+**Branch operations (EC2): teller transactions**
+
+The **Teller** panel posts a cash deposit or withdrawal. In one database transaction, it locks the account row, checks the account is `ACTIVE` and has enough money, updates the balance, and records the transaction (IDs from 100001 up).
+
+| Case | Result |
+|---|---|
+| Posted | 201: new balance |
+| Overdraft | 422 `insufficient_funds` |
+| Dormant or KYC-review account | 422 `account_not_active` |
+| Unknown account | 404 |
+| Bad amount | 400 |
+
+- **API:** `POST /api/transactions {"account_no", "txn_type": "CASH_DEPOSIT" | "CASH_WITHDRAWAL", "amount_inr"}`.
+- **Keeping your changes:** re-running the bootstrap Job or `06-refresh-monolith.sh` keeps your issued orders, reservations and changed balances, because the seeds use `ON CONFLICT DO NOTHING` for those rows.
+- **Following a transaction:** saved queries `banking-obs/eks/card-issuances` and `banking-obs/ec2/teller-transactions`. Application Signals shows `POST /checkout` and `POST /orders/{id}/issue` as their own operations.
+
 ## 5. Why an end-to-end check *and* `/healthz`?
 
 `/healthz` on every service answers "is this process alive and serving HTTP?" It deliberately **never touches the database or other services**:

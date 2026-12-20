@@ -79,6 +79,25 @@ code=$(curl -s -o "$WORK/r.json" -w '%{http_code}' "127.0.0.1:18080/checkout?ord
 [ "$code" = 200 ] && ok "checkout of a dummy order ORD-4321 -> $(jq -r .checkout_status "$WORK/r.json")" || bad "dummy checkout $code"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-999999")" = 404 ] && ok "unknown order -> 404" || bad "unknown order not 404"
 
+step "Card issuance (write transactions)"
+post() { curl -s -o "$WORK/p.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"order_id\":\"$1\"}" 127.0.0.1:18080/checkout; }
+before=$("${PSQL[@]}" -d bankdb -tAc "select reserved_units from inventory.card_stock where sku='CARD-SIG-TRV'")
+[ "$(post ORD-1002)" = 201 ] && ok "issue ORD-1002 -> 201, payment $(jq -r .payment.payment_id "$WORK/p.json"), total $(jq -r .payment.total_due "$WORK/p.json")" || bad "issue ORD-1002: $(cat "$WORK/p.json")"
+after=$("${PSQL[@]}" -d bankdb -tAc "select reserved_units from inventory.card_stock where sku='CARD-SIG-TRV'")
+[ $((after - before)) = 1 ] && ok "stock reserved: CARD-SIG-TRV reserved_units $before -> $after" || bad "reservation $before -> $after"
+[ "$("${PSQL[@]}" -d bankdb -tAc "select status from orders.card_orders where order_id='ORD-1002'")" = ISSUED ] && ok "ORD-1002 status ISSUED" || bad "status not ISSUED"
+[ "$(post ORD-1002)" = 409 ] && [ "$(jq -r .error "$WORK/p.json")" = already_issued ] && ok "second issue -> 409 already_issued" || bad "double issue: $(cat "$WORK/p.json")"
+[ "$(post ORD-1001)" = 403 ] && ok "canary order ORD-1001 protected -> 403" || bad "ORD-1001 not protected"
+[ "$(post ORD-1004)" = 409 ] && [ "$(jq -r .error "$WORK/p.json")" = out_of_stock ] && ok "out of stock (Metal Elite) -> 409, order untouched" || bad "out of stock: $(cat "$WORK/p.json")"
+kyc_order=$("${PSQL[@]}" -d bankdb -tAc "select o.order_id from orders.card_orders o join customers.account_holders c using (customer_id) where c.kyc_status <> 'VERIFIED' limit 1")
+[ "$(post "$kyc_order")" = 422 ] && ok "KYC not verified ($kyc_order) -> 422" || bad "kyc: $(cat "$WORK/p.json")"
+[ "$(curl -s 127.0.0.1:18080/checkout?order_id=ORD-1002 | jq -r .checkout_status)" = ISSUED ] && ok "GET /checkout shows ISSUED" || bad "GET after issue"
+pl=$(curl -s "127.0.0.1:18080/api/payments?limit=5"); echo "$pl" | jq -e '.payment_count == 1 and .payments[0].order_id == "ORD-1002"' >/dev/null && ok "/api/payments lists the payment" || bad "payments: $pl"
+( cd "$ROOT/apps/microservices" && BOOTSTRAP_MODE=local MASTER_USER=bankadmin MASTER_PASSWORD=x LOCAL_ROLE_PASSWORD=local-dev-only python3 -m jobs.db_bootstrap >/dev/null )
+[ "$("${PSQL[@]}" -d bankdb -tAc "select status from orders.card_orders where order_id='ORD-1002'")|$("${PSQL[@]}" -d bankdb -tAc "select reserved_units from inventory.card_stock where sku='CARD-SIG-TRV'")" = "ISSUED|$after" ] && ok "re-running bootstrap keeps issued orders and reservations" || bad "bootstrap rerun reset data"
+denied=$(psql "postgresql://svc_catalog:local-dev-only@127.0.0.1:$PGPORT_LOCAL/bankdb" -tAc "update catalog.card_products set annual_fee = 0" 2>&1 || true)
+[[ "$denied" == *"permission denied"* ]] && ok "catalog stays read-only (UPDATE denied)" || bad "catalog writable: $denied"
+
 step "Canary (dry-run metrics)"
 CHECKOUT_URL="http://127.0.0.1:18080/checkout?order_id=ORD-1001" METRICS_DRY_RUN=1 python3 -m jobs.checkout_canary > "$WORK/canary.out" && ok "canary PASS" || bad "canary failed"
 grep -q '"result": "PASS"' "$WORK/canary.out" && grep -q '"MetricName": "Latency"' "$WORK/canary.out" && ok "canary emits Availability=1 + Latency" || bad "canary output"
@@ -126,6 +145,19 @@ echo "$out" | jq -e '.postgres.connections >= 0 and .postgres.cache_hit_pct > 0 
   && ok "healthcheck publishes self-managed PostgreSQL internals" || bad "no postgres internals in $out"
 dbs=$(curl -s 127.0.0.1:18090/api/dbstats)
 echo "$dbs" | jq -e '.status=="ok" and .max_connections > 0 and (.connections_used_pct|type=="number")' >/dev/null && ok "monolith /api/dbstats 200" || bad "dbstats $dbs"
+
+step "Teller transactions (monolith writes)"
+tpost() { curl -s -o "$WORK/t.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$1" 127.0.0.1:18090/api/transactions; }
+[ "$(tpost '{"account_no":"SB-1042-000118","txn_type":"CASH_DEPOSIT","amount_inr":"5000"}')" = 201 ] && ok "deposit 5000 -> 201, balance $(jq -r .balance_inr "$WORK/t.json"), txn $(jq -r .txn_id "$WORK/t.json")" || bad "deposit: $(cat "$WORK/t.json")"
+[ "$(jq -r .balance_inr "$WORK/t.json")" = "189250.75" ] && ok "balance 184250.75 + 5000 = 189250.75" || bad "balance wrong"
+[ "$(tpost '{"account_no":"SB-1042-000118","txn_type":"CASH_WITHDRAWAL","amount_inr":"250.75"}')" = 201 ] && [ "$(jq -r .balance_inr "$WORK/t.json")" = "189000.00" ] && ok "withdrawal 250.75 -> 189000.00" || bad "withdrawal: $(cat "$WORK/t.json")"
+[ "$(tpost '{"account_no":"SB-1042-000406","txn_type":"CASH_WITHDRAWAL","amount_inr":"1"}')" = 422 ] && ok "KYC_REVIEW account -> 422 account_not_active" || bad "inactive: $(cat "$WORK/t.json")"
+[ "$(tpost '{"account_no":"SB-1042-000118","txn_type":"CASH_WITHDRAWAL","amount_inr":"999999"}')" = 422 ] && [ "$(jq -r .error "$WORK/t.json")" = insufficient_funds ] && ok "overdraft -> 422 insufficient_funds" || bad "overdraft: $(cat "$WORK/t.json")"
+[ "$(tpost '{"account_no":"SB-1042-000118","txn_type":"CASH_DEPOSIT","amount_inr":"-5"}')" = 400 ] && ok "negative amount -> 400" || bad "negative amount"
+[ "$(tpost '{"account_no":"XX-0","txn_type":"CASH_DEPOSIT","amount_inr":"5"}')" = 404 ] && ok "unknown account -> 404" || bad "unknown account"
+[ "$(curl -s 127.0.0.1:18090/api/summary | jq -r '.transactions[0].txn_id')" -ge 100001 ] && ok "new transactions listed first (txn_id >= 100001)" || bad "txn list"
+PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql"
+[ "$(PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -tAc "select balance_inr from branch.accounts where account_no='SB-1042-000118'")" = "189000.00" ] && ok "re-running seed keeps the new balance" || bad "seed rerun reset balance"
 
 step "Drill 3 (local): stop PostgreSQL"
 "${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -m fast stop >/dev/null

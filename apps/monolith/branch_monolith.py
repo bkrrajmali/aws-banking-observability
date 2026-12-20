@@ -5,6 +5,7 @@ GET /          branch operations web app
 GET /healthz   process health only (never touches PostgreSQL)
 GET /stock     DB-backed: ATM cash cassettes + card stock for the branch -> 200 or 503
 GET /api/summary  DB-backed: branch accounts snapshot for the UI
+POST /api/transactions  teller deposit / withdrawal: {"account_no", "txn_type": "CASH_DEPOSIT"|"CASH_WITHDRAWAL", "amount_inr"}
 GET /api/dbstats  self-managed PostgreSQL internals (connections, longest query, cache hit, size, uptime)
 
 Only the standard library plus psycopg2. JSON logs go to
@@ -119,6 +120,51 @@ def db_stats():
     return {"status": "ok", "engine": "PostgreSQL (self-managed on EC2)", **row}
 
 
+class TxnRejected(Exception):
+    def __init__(self, status: int, error: str, **detail):
+        super().__init__(error)
+        self.status, self.error, self.detail = status, error, detail
+
+
+def post_transaction(req: dict) -> dict:
+    from decimal import Decimal, InvalidOperation
+
+    account_no = str(req.get("account_no", "")).strip().upper()
+    txn_type = str(req.get("txn_type", "")).upper()
+    try:
+        amount = Decimal(str(req.get("amount_inr"))).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError):
+        raise TxnRejected(400, "invalid_amount")
+    if txn_type not in ("CASH_DEPOSIT", "CASH_WITHDRAWAL"):
+        raise TxnRejected(400, "invalid_txn_type", allowed=["CASH_DEPOSIT", "CASH_WITHDRAWAL"])
+    if amount <= 0 or amount > Decimal("1000000"):
+        raise TxnRejected(400, "amount_out_of_range", min_inr="0.01", max_inr="1000000.00")
+
+    conn = db_connect()
+    try:
+        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:  # one DB transaction
+            cur.execute("SELECT account_no, holder, balance_inr, status FROM branch.accounts WHERE account_no = %s FOR UPDATE", (account_no,))
+            acct = cur.fetchone()
+            if not acct:
+                raise TxnRejected(404, "account_not_found", account_no=account_no)
+            if acct["status"] != "ACTIVE":
+                raise TxnRejected(422, "account_not_active", account_no=account_no, account_status=acct["status"])
+            delta = amount if txn_type == "CASH_DEPOSIT" else -amount
+            if acct["balance_inr"] + delta < 0:
+                raise TxnRejected(422, "insufficient_funds", account_no=account_no, balance_inr=str(acct["balance_inr"]))
+            cur.execute("UPDATE branch.accounts SET balance_inr = balance_inr + %s WHERE account_no = %s RETURNING balance_inr::text AS balance_inr",
+                        (delta, account_no))
+            balance = cur.fetchone()["balance_inr"]
+            cur.execute("INSERT INTO branch.transactions (account_no, txn_type, amount_inr, channel, created_at, balance_after_inr) "
+                        "VALUES (%s, %s, %s, 'teller', now(), %s) RETURNING txn_id, created_at::text AS created_at",
+                        (account_no, txn_type, amount, balance))
+            txn = cur.fetchone()
+        return {"status": "posted", "txn_id": txn["txn_id"], "created_at": txn["created_at"], "account_no": account_no,
+                "holder": acct["holder"], "txn_type": txn_type, "amount_inr": str(amount), "balance_inr": balance}
+    finally:
+        conn.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "KestrelBranch/1.0"
 
@@ -135,6 +181,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
         return status
+
+    def do_POST(self):
+        self.request_id = self.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:16]}"
+        started = time.perf_counter()
+        path = self.path.split("?", 1)[0]
+        error, detail = None, {}
+        if path != "/api/transactions":
+            status = self._send(404, {"error": "not_found"})
+        else:
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 10000)
+                req = json.loads(self.rfile.read(length) or b"{}")
+                result = post_transaction(req)
+                detail = {k: result[k] for k in ("txn_id", "account_no", "txn_type", "amount_inr")}
+                status = self._send(201, {**result, "request_id": self.request_id})
+            except TxnRejected as rej:
+                error = rej.error
+                status = self._send(rej.status, {"status": "rejected", "error": rej.error, **rej.detail, "request_id": self.request_id})
+            except (ValueError, json.JSONDecodeError):
+                error = "invalid_json"
+                status = self._send(400, {"status": "rejected", "error": "invalid_json"})
+            except psycopg2.Error as exc:
+                error = type(exc).__name__
+                status = self._send(503, {"status": "unavailable", "error": "database_unreachable", "request_id": self.request_id})
+        level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
+        log.log(level, "teller transaction" if path == "/api/transactions" else "request completed", extra={"fields": {
+            "request_id": self.request_id, "method": "POST", "path": path, "status": status, "error": error,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1), **detail}})
 
     def do_GET(self):
         self.request_id = self.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:16]}"

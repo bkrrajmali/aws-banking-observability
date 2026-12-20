@@ -35,8 +35,7 @@ INSERT INTO accounts VALUES
   ('CA-1042-000027','Shreeji Traders LLP','Current Account Pro','2479900.00','ACTIVE'),
   ('FD-1042-000391','Rohan D''Souza','Fixed Deposit 1Y @ 7.1%','500000.00','ACTIVE'),
   ('SB-1042-000406','Ishaan Verma','Savings Zero Balance','8420.10','KYC_REVIEW')
-ON CONFLICT (account_no) DO UPDATE SET holder = EXCLUDED.holder, product = EXCLUDED.product,
-  balance_inr = EXCLUDED.balance_inr, status = EXCLUDED.status;
+ON CONFLICT (account_no) DO NOTHING;
 
 -- =========================== Dummy data ===================================
 -- Deterministic (no random()): re-running gives the same rows. Fictional people.
@@ -66,8 +65,7 @@ SELECT (ARRAY['SB','CA','FD','RD'])[1 + n % 4] || '-1042-' || lpad((1000 + n)::t
        round(((n * 7919) % 2500000 + 500)::numeric * (CASE WHEN n % 4 = 1 THEN 4 ELSE 1 END), 2),
        CASE WHEN n % 17 = 0 THEN 'KYC_REVIEW' WHEN n % 29 = 0 THEN 'DORMANT' ELSE 'ACTIVE' END
 FROM generate_series(1, 236) AS n
-ON CONFLICT (account_no) DO UPDATE SET holder = EXCLUDED.holder, product = EXCLUDED.product,
-  balance_inr = EXCLUDED.balance_inr, status = EXCLUDED.status;
+ON CONFLICT (account_no) DO NOTHING; -- keep balances changed by teller transactions
 
 -- Teller transactions: 2,500 over the last 30 days
 CREATE TABLE IF NOT EXISTS transactions (
@@ -89,3 +87,8 @@ SELECT n,
        date_trunc('day', now()) - make_interval(mins => (n * 29) % (30 * 24 * 60))
 FROM generate_series(1, 2500) AS n
 ON CONFLICT (txn_id) DO NOTHING;
+
+-- New teller transactions get ids from 100001 up
+CREATE SEQUENCE IF NOT EXISTS txn_id_seq START 100001;
+ALTER TABLE transactions ALTER COLUMN txn_id SET DEFAULT nextval('txn_id_seq');
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS balance_after_inr numeric(14,2);

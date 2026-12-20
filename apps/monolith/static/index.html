@@ -70,6 +70,15 @@
   .dbs .meter i{display:block;height:100%;background:var(--teal);border-radius:4px;transition:width .5s}
   .dbs.warn .v{color:var(--warn)} .dbs.warn .meter i{background:var(--warn)}
   .scopes{display:flex;gap:8px;flex-wrap:wrap;margin:-8px 0 18px}
+  .teller{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end}
+  @media(max-width:800px){.teller{grid-template-columns:1fr 1fr}}
+  .teller label{display:grid;gap:6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+  .teller input,.teller select{font:14px var(--mono);padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0C1626;color:var(--ink)}
+  .teller button{font:600 14px var(--sans);padding:11px 18px;border-radius:10px;border:0;background:var(--brass);color:#1A1408;cursor:pointer}
+  .teller button:disabled{opacity:.6;cursor:progress}
+  .tmsg{margin-top:12px;padding:12px 14px;border-radius:12px;font-size:13px}
+  .tmsg.ok{background:rgba(67,192,138,.1);border:1px solid #245443;color:#9BE3C2}
+  .tmsg.bad{background:#2A1A1C;border:1px solid #6A2E25;color:#F7B9AD}
   .blur{filter:blur(2px);opacity:.45;transition:.3s}
   @media(max-width:700px){.sub,.pill.env{display:none} .wrap{padding:16px 16px 40px} h1{font-size:28px} .bar{grid-template-columns:44px 1fr 96px} td:nth-child(3),th:nth-child(3){display:none}}
   footer{text-align:center;color:var(--ink-3);font-size:12px;margin-top:26px}
@@ -118,6 +127,17 @@
         <div class="sim" id="sim"><button type="button" id="simBtn" aria-pressed="false">Drill 3 · Stop local PostgreSQL</button></div></div>
     </div>
   </div>
+  <div class="panel" style="margin-top:14px" id="tellerPanel"><h2><span>Teller · post a transaction</span><span>updates the balance in local PostgreSQL</span></h2>
+    <form class="teller" id="teller">
+      <label>Account<input id="tAcct" list="acctList" placeholder="SB-1042-000118" autocomplete="off" required></label>
+      <datalist id="acctList"></datalist>
+      <label>Type<select id="tType"><option value="CASH_DEPOSIT">Cash deposit</option><option value="CASH_WITHDRAWAL">Cash withdrawal</option></select></label>
+      <label>Amount (₹)<input id="tAmt" type="number" min="1" max="1000000" step="0.01" placeholder="5000" required></label>
+      <button type="submit" id="tBtn">Post transaction</button>
+    </form>
+    <div class="tmsg" id="tMsg" hidden></div>
+  </div>
+
   <div class="panel" style="margin-top:14px" id="acctPanel"><h2><span>Branch accounts · top 12 by balance</span><span id="acctTotal"></span></h2>
     <table><thead><tr><th>Account</th><th>Holder</th><th>Product</th><th style="text-align:right">Balance</th><th style="text-align:right">Status</th></tr></thead><tbody id="accts"></tbody></table></div>
   <div class="panel" style="margin-top:14px" id="txnPanel"><h2><span>Recent teller transactions</span><span id="txnToday"></span></h2>
@@ -167,7 +187,7 @@
     $("tDb").className = "tile " + (dbOk ? "ok":"bad"); $("vDb").textContent = dbOk ? "Ready" : "Unavailable";
     $("sDb").textContent = dbOk ? `HTTP 200 · query ${s.body.db_latency_ms} ms` : `HTTP ${s.status} · ${s.body.error||"error"}`;
     $("down").classList.toggle("show", procOk && !dbOk);
-    ["atmPanel","cardPanel","acctPanel","dbPanel","txnPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
+    ["atmPanel","cardPanel","acctPanel","dbPanel","txnPanel","tellerPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
     if (d.status === 200) renderDb(d.body);
     $("dot").className = "dot " + (procOk && dbOk ? "ok":"bad"); $("overall").textContent = procOk && dbOk ? "Branch healthy" : (procOk ? "Degraded · database down" : "Branch offline");
     if (last.proc !== procOk) event(`/healthz → ${h.status}`, !procOk);
@@ -191,6 +211,7 @@
       $("txnToday").textContent = `${(a.body.txns_today||0).toLocaleString("en-IN")} in last 24 h · ${inr(a.body.value_today_inr||0)}`;
       $("txns").innerHTML = (a.body.transactions||[]).map(t => `<tr><td style="font-family:var(--mono);font-size:12px">${new Date(t.created_at).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})}</td><td style="font-family:var(--mono);font-size:12px">${t.account_no}</td><td>${t.txn_type.replace(/_/g," ").toLowerCase()}</td><td style="color:var(--ink-2)">${t.channel}</td><td class="r">${inr(t.amount_inr)}</td></tr>`).join("");
     }
+    if (a.status === 200) $("acctList").innerHTML = a.body.accounts.map(x => `<option value="${x.account_no}">${x.holder} · ${x.product}</option>`).join("");
     if (a.status === 200) $("accts").innerHTML = a.body.accounts.map(x => `<tr><td style="font-family:var(--mono);font-size:12px">${x.account_no}</td><td>${x.holder}</td><td style="color:var(--ink-2)">${x.product}</td><td class="r">${inr(x.balance_inr)}</td><td class="r"><span class="tag ${x.status==="ACTIVE"?"ok":"warn"}">${x.status.replace("_"," ")}</span></td></tr>`).join("");
   }
   function stat(id, value, pct, warn){ const el = $(id); el.querySelector(".v").textContent = value; el.classList.toggle("warn", !!warn); const m = el.querySelector(".meter i"); if (m) m.style.width = Math.max(2, Math.min(100, pct)) + "%"; }
@@ -203,6 +224,37 @@
     stat("dSize", `${(x.db_size_bytes / 1048576).toFixed(1)} MB`);
     const up = x.uptime_s; stat("dUp", up >= 86400 ? `${Math.floor(up/86400)}d ${Math.floor(up%86400/3600)}h` : `${Math.floor(up/3600)}h ${Math.floor(up%3600/60)}m`);
   }
+  let demoTxnId = 100001;
+  function demoPost(req){
+    const acc = DEMO.accts.find(x => x[0] === req.account_no);
+    if (!acc) return {status:404, body:{error:"account_not_found"}};
+    if (acc[4] !== "ACTIVE") return {status:422, body:{error:"account_not_active", account_status:acc[4]}};
+    const amt = Number(req.amount_inr), delta = req.txn_type === "CASH_DEPOSIT" ? amt : -amt;
+    if (Number(acc[3]) + delta < 0) return {status:422, body:{error:"insufficient_funds", balance_inr:acc[3]}};
+    acc[3] = (Number(acc[3]) + delta).toFixed(2);
+    return {status:201, body:{status:"posted", txn_id: demoTxnId++, account_no: acc[0], holder: acc[1], txn_type: req.txn_type, amount_inr: amt.toFixed(2), balance_inr: acc[3]}};
+  }
+  $("teller").addEventListener("submit", async e => {
+    e.preventDefault();
+    const req = {account_no: $("tAcct").value.trim().toUpperCase(), txn_type: $("tType").value, amount_inr: $("tAmt").value};
+    $("tBtn").disabled = true; let r;
+    if (!demo) { try { const res = await fetch("api/transactions", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(req)});
+      r = {status: res.status, body: await res.json().catch(() => ({}))}; } catch (err) { demo = true; } }
+    if (demo) r = demoPost(req);
+    $("tBtn").disabled = false;
+    const m = $("tMsg"); m.hidden = false;
+    if (r.status === 201) {
+      m.className = "tmsg ok";
+      m.textContent = `Posted · txn ${r.body.txn_id} · ${r.body.txn_type === "CASH_DEPOSIT" ? "deposit" : "withdrawal"} of ${inr(r.body.amount_inr)} for ${r.body.holder}. New balance ${inr(r.body.balance_inr)}.`;
+      event(`txn ${r.body.txn_id} ${r.body.txn_type.toLowerCase()} ${r.body.amount_inr} → 201`);
+      $("tAmt").value = "";
+    } else {
+      const why = {insufficient_funds:`Insufficient funds (balance ${inr(r.body.balance_inr||0)}).`, account_not_active:`Account is ${String(r.body.account_status||"").replace("_"," ").toLowerCase()}, not active.`, account_not_found:"Account not found.", amount_out_of_range:"Amount must be between ₹0.01 and ₹10,00,000.", database_unreachable:"Database is down: transaction not posted."}[r.body.error] || `Rejected: ${r.body.error || "HTTP " + r.status}`;
+      m.className = "tmsg bad"; m.textContent = why;
+      event(`txn rejected: ${r.body.error || r.status}`, true);
+    }
+    tick();
+  });
   $("simBtn").addEventListener("click", () => { pgDown = !pgDown; $("simBtn").setAttribute("aria-pressed", String(pgDown)); $("simBtn").textContent = pgDown ? "Drill 3 · Start PostgreSQL again" : "Drill 3 · Stop local PostgreSQL"; event(pgDown ? "systemctl stop postgresql (simulated)" : "systemctl start postgresql (simulated)", pgDown); tick(); });
   tick(); setInterval(tick, 5000);
 })();

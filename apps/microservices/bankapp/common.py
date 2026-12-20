@@ -126,6 +126,30 @@ def call_service(dependency: str, url: str, timeout: float) -> tuple[dict, float
     return body, elapsed
 
 
+def send_json(dependency: str, method: str, url: str, timeout: float, payload: dict | None = None,
+              passthrough: tuple[int, ...] = (400, 403, 404, 409, 422)) -> tuple[int, dict, float]:
+    """Call another service with any method. Business answers (2xx and the
+    statuses in passthrough) come back to the caller; connection errors, timeouts
+    and 5xx raise UpstreamError like call_service does."""
+    started = time.perf_counter()
+    try:
+        resp = _session.request(method, url, json=payload, timeout=timeout, headers={REQUEST_ID_HEADER: request_id_var.get()})
+    except requests.RequestException as exc:
+        log.error("dependency call failed", extra=log_fields(dependency=dependency, url=url, method=method, error=type(exc).__name__))
+        raise UpstreamError(dependency, None, type(exc).__name__) from exc
+    elapsed = (time.perf_counter() - started) * 1000
+    try:
+        body = resp.json()
+    except ValueError:
+        body = {}
+    if resp.status_code < 300 or resp.status_code in passthrough:
+        log.info("dependency call ok", extra=log_fields(dependency=dependency, method=method, status=resp.status_code, latency_ms=round(elapsed, 1)))
+        return resp.status_code, body, elapsed
+    root = body.get("dependency") or dependency
+    log.error("dependency returned error", extra=log_fields(dependency=root, method=method, url=url, status=resp.status_code, latency_ms=round(elapsed, 1)))
+    raise UpstreamError(root, resp.status_code, body.get("detail") or body.get("error") or f"HTTP {resp.status_code}", via=dependency if root != dependency else None)
+
+
 # --------------------------------------------------------------------------- database
 class Database:
     """Thread-local PostgreSQL connections authenticated with IAM tokens.
@@ -217,6 +241,25 @@ class Database:
             conn.close()
             raise
         return rows, (time.perf_counter() - started) * 1000
+
+    def transaction(self, work):
+        """Run work(cursor) inside BEGIN/COMMIT; ROLLBACK on any exception."""
+        from psycopg2.extras import RealDictCursor
+
+        conn = self._conn()
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute("BEGIN")
+                try:
+                    result = work(cur)
+                    cur.execute("COMMIT")
+                    return result
+                except Exception:
+                    cur.execute("ROLLBACK")
+                    raise
+        except (self._psycopg2.OperationalError, self._psycopg2.InterfaceError):
+            conn.close()
+            raise
 
     def ping(self) -> bool:
         try:

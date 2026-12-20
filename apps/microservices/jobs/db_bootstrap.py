@@ -17,6 +17,7 @@ import time
 
 import psycopg2
 
+WRITE_GRANTS = {"orders": "SELECT, INSERT, UPDATE", "inventory": "SELECT, INSERT, UPDATE, DELETE"}
 SERVICES = {"orders": "svc_orders", "customers": "svc_customers", "catalog": "svc_catalog", "inventory": "svc_inventory"}
 
 
@@ -82,6 +83,30 @@ CREATE TABLE IF NOT EXISTS orders.card_orders (
   status      text NOT NULL,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- ---- write path (card issuance) ----
+ALTER TABLE orders.card_orders ADD COLUMN IF NOT EXISTS issued_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS orders.payments (
+  payment_id  bigserial PRIMARY KEY,
+  order_id    text NOT NULL UNIQUE REFERENCES orders.card_orders (order_id),
+  customer_id text NOT NULL,
+  sku         text NOT NULL,
+  annual_fee  numeric(12,2) NOT NULL,
+  gst         numeric(12,2) NOT NULL,
+  total_due   numeric(12,2) NOT NULL,
+  currency    char(3) NOT NULL DEFAULT 'INR',
+  request_id  text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+SELECT setval('orders.payments_payment_id_seq', 700000, false) WHERE NOT EXISTS (SELECT 1 FROM orders.payments);
+
+CREATE TABLE IF NOT EXISTS inventory.reservations (
+  order_id    text PRIMARY KEY,
+  sku         text NOT NULL REFERENCES inventory.card_stock (sku),
+  quantity    integer NOT NULL CHECK (quantity > 0),
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
 """
 
 SEED = """
@@ -106,16 +131,14 @@ INSERT INTO inventory.card_stock (sku, issuance_center, available_units, reserve
   ('CARD-SIG-TRV','Mumbai BKC Issuance Hub',380,12),
   ('CARD-BIZ-DBT','Pune Card Vault',2100,75),
   ('CARD-METAL-ELT','Mumbai BKC Issuance Hub',0,0)
-ON CONFLICT (sku) DO UPDATE SET issuance_center = EXCLUDED.issuance_center, available_units = EXCLUDED.available_units,
-  reserved_units = EXCLUDED.reserved_units, updated_at = now();
+ON CONFLICT (sku) DO NOTHING; -- keep reservations made by card issuance
 
 INSERT INTO orders.card_orders (order_id, customer_id, sku, quantity, channel, status) VALUES
   ('ORD-1001','CUST-001','CARD-PLAT-RWD',1,'mobile-app','AWAITING_CHECKOUT'),
   ('ORD-1002','CUST-002','CARD-SIG-TRV',1,'net-banking','AWAITING_CHECKOUT'),
   ('ORD-1003','CUST-003','CARD-BIZ-DBT',3,'relationship-manager','AWAITING_CHECKOUT'),
   ('ORD-1004','CUST-004','CARD-METAL-ELT',1,'mobile-app','AWAITING_CHECKOUT')
-ON CONFLICT (order_id) DO UPDATE SET customer_id = EXCLUDED.customer_id, sku = EXCLUDED.sku, quantity = EXCLUDED.quantity,
-  channel = EXCLUDED.channel, status = EXCLUDED.status;
+ON CONFLICT (order_id) DO NOTHING; -- keep the status of orders you have issued
 """
 
 
@@ -135,8 +158,10 @@ def role_sql(local: bool, password: str) -> list[str]:
             f"ALTER ROLE {role} SET statement_timeout = '5s';",  # > 2.5 s Drill 2 delay
             f"REVOKE ALL ON SCHEMA {schema} FROM PUBLIC;",
             f"GRANT USAGE ON SCHEMA {schema} TO {role};",
-            f"GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};",
-            f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role};",
+            # orders and inventory own the write path; customers and catalog stay read-only
+            f"GRANT {WRITE_GRANTS.get(schema, 'SELECT')} ON ALL TABLES IN SCHEMA {schema} TO {role};",
+            f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {role};",
+            f"ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT {WRITE_GRANTS.get(schema, 'SELECT')} ON TABLES TO {role};",
         ]
     return stmts
 

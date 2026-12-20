@@ -94,7 +94,17 @@
   .total .amt{font-family:var(--serif);font-size:34px;letter-spacing:-.02em}
   .stockbox{display:flex;justify-content:space-between;align-items:center;margin:16px 0;padding:12px 14px;border-radius:12px;background:#FAF8F3;border:1px solid var(--line)}
   button.primary{width:100%;border:0;border-radius:14px;padding:14px 18px;font:600 15px var(--sans);color:#fff;background:var(--ink);cursor:pointer;display:flex;justify-content:center;gap:10px;align-items:center;transition:.15s}
-  button.primary:hover{background:#1C2C44} button.primary:disabled{opacity:.6;cursor:progress}
+  button.primary:hover{background:#1C2C44} button.primary:disabled{opacity:.55;cursor:not-allowed}
+  button.pay{background:var(--teal)} button.pay:hover{background:#0B4A44}
+  button.secondary{width:100%;margin-top:10px;border:1px solid var(--line);border-radius:14px;padding:11px 16px;font:600 14px var(--sans);background:var(--card);color:var(--ink);cursor:pointer}
+  button.secondary:hover{border-color:#CFC6B4}
+  .receipt{margin-top:12px;padding:12px 14px;border-radius:12px;font-size:13px;line-height:1.5}
+  .receipt.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #BFE3CF}
+  .receipt.warn{background:var(--warn-bg);color:var(--warn);border:1px solid #F0D7A8}
+  .receipt b{display:block;font-size:14px}
+  .pays{display:grid;gap:8px}
+  .payrow{display:grid;grid-template-columns:110px 1fr auto;gap:10px;align-items:center;font-size:13px;padding:8px 0;border-top:1px solid var(--line)}
+  .payrow:first-child{border-top:0} .payrow .mono{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
   .spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:s .8s linear infinite;display:none}
   .busy .spin{display:inline-block} @keyframes s{to{transform:rotate(360deg)}}
   .alert{display:none;margin-bottom:16px;padding:14px 16px;border-radius:14px;background:var(--bad-bg);color:var(--bad);border:1px solid #F1C9C0}
@@ -195,6 +205,11 @@
       </section>
 
       <section class="panel">
+        <h2 style="display:flex;justify-content:space-between"><span>Recent card issuances</span><span id="payTotal" style="text-transform:none;letter-spacing:0"></span></h2>
+        <div class="pays" id="pays"><div class="tiny">No cards issued yet. Pick an order and press “Issue card &amp; pay”.</div></div>
+      </section>
+
+      <section class="panel">
         <h2>Order</h2>
         <div class="kv" style="grid-template-columns:repeat(4,1fr);margin-top:0">
           <div><span class="tiny">Order ID</span><b id="oId" style="font-family:var(--mono);font-size:13px">—</b></div>
@@ -220,7 +235,9 @@
           <div><div style="font-weight:600" id="stCenter">Card stock</div><div class="tiny" id="stUnits">—</div></div>
           <span class="badge" id="stBadge">—</span>
         </div>
-        <button class="primary" id="runBtn"><span class="spin"></span><span id="runLabel">Run checkout</span></button>
+        <button class="primary pay" id="issueBtn" type="button"><span class="spin"></span><span id="issueLabel">Issue card &amp; pay</span></button>
+        <div class="receipt" id="receipt" hidden></div>
+        <button class="secondary" id="runBtn" type="button"><span id="runLabel">Refresh checkout</span></button>
       </section>
 
       <section class="panel">
@@ -287,13 +304,28 @@
     const orders = t.orders_db + t.customers + t.catalog + t.inventory + jitter(2,5);
     const total = orders + jitter(2,6);
     const fee = Number(D.products[sku].annual_fee) * qty, gst = Math.round(fee*0.18*100)/100;
+    const issued = demoIssued[orderId];
     return {status:200, rid, ms: total + jitter(3,8), body:{
-      request_id:rid, checkout_status: st[1]-st[2] > 0 ? "CONFIRMED":"WAITLISTED",
-      order:{order_id:orderId,customer_id:cid,sku,quantity:qty,channel,status:"AWAITING_CHECKOUT"},
+      request_id:rid, checkout_status: issued ? "ISSUED" : st[1]-st[2] > 0 ? "CONFIRMED":"WAITLISTED",
+      order:{order_id:orderId,customer_id:cid,sku,quantity:qty,channel,status: issued ? "ISSUED" : "AWAITING_CHECKOUT", issued_at: issued ? issued.created_at : null},
       customer:D.customers[cid], product:D.products[sku],
       inventory:{sku,issuance_center:st[0],available_units:st[1],reserved_units:st[2],in_stock:st[1]-st[2]>0},
       pricing:{currency:"INR",annual_fee:fee.toFixed(2),gst_18pct:gst.toFixed(2),total_due:(fee+gst).toFixed(2)},
       timings_ms:{gateway_total:Math.round(total*10)/10,orders:Math.round(orders*10)/10,...t}}};
+  }
+
+  const demoIssued = {}; const demoPayments = [];
+  function demoIssue(orderId){
+    const rid = "req-" + Math.random().toString(16).slice(2,18);
+    if (orderId === "ORD-1001") return {status:403, body:{error:"reserved_for_monitoring", detail:"ORD-1001 is read by the checkout canary and is never issued", request_id:rid}};
+    if (demoIssued[orderId]) return {status:409, body:{error:"already_issued", payment:demoIssued[orderId], request_id:rid}};
+    const [cid, sku, qty] = D.orders[orderId]; const st = D.stock[sku];
+    if (st[1] - st[2] < qty) return {status:409, body:{error:"out_of_stock", request_id:rid}};
+    st[2] += qty;
+    const fee = Number(D.products[sku].annual_fee) * qty, gst = Math.round(fee*18)/100;
+    const payment = {payment_id: 700001 + demoPayments.length, order_id: orderId, customer_id: cid, sku, total_due: (fee+gst).toFixed(2), created_at: new Date().toISOString()};
+    demoIssued[orderId] = payment; demoPayments.unshift(payment);
+    return {status:201, body:{result:"ISSUED", payment, product:D.products[sku], customer:D.customers[cid], request_id:rid}};
   }
 
   async function liveCheckout(orderId){
@@ -344,11 +376,63 @@
     $("sFee").textContent = inr(pr.annual_fee, pr.currency); $("sGst").textContent = inr(pr.gst_18pct, pr.currency);
     $("sChan").textContent = b.order.channel.replace(/-/g," ");
     $("oId").textContent = b.order.order_id; $("oQty").textContent = b.order.quantity;
-    $("oChan").textContent = b.order.channel.replace(/-/g," "); $("oState").textContent = b.checkout_status === "CONFIRMED" ? "Ready to issue" : "Waitlisted"; $("sTotal").textContent = inr(pr.total_due, pr.currency);
+    $("oChan").textContent = b.order.channel.replace(/-/g," "); $("oState").textContent = {CONFIRMED:"Ready to issue", ISSUED:"Issued", WAITLISTED:"Waitlisted"}[b.checkout_status] || b.checkout_status; $("sTotal").textContent = inr(pr.total_due, pr.currency);
     $("stCenter").textContent = s.issuance_center;
     $("stUnits").textContent = `${(s.available_units - s.reserved_units).toLocaleString("en-IN")} cards free · ${s.reserved_units} reserved`;
     $("stBadge").textContent = s.in_stock ? "In stock" : "Waitlist"; $("stBadge").className = "badge " + (s.in_stock ? "ok" : "warn");
     waterfall(b.timings_ms);
+    setIssue(b);
+  }
+
+  let lastBody = null;
+  function setIssue(b){
+    lastBody = b;
+    const btn = $("issueBtn"), lab = $("issueLabel"), pr = b && b.pricing;
+    let reason = null;
+    if (!b) reason = "Checkout unavailable";
+    else if (b.order.order_id === "ORD-1001") reason = "Reserved for monitoring (canary order)";
+    else if (b.checkout_status === "ISSUED") reason = `Card issued ${b.order.issued_at ? new Date(b.order.issued_at).toLocaleString("en-IN",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}) : ""}`;
+    else if (b.customer.kyc_status !== "VERIFIED") reason = `KYC ${b.customer.kyc_status.toLowerCase()}: cannot issue`;
+    else if (!b.inventory.in_stock) reason = "Out of stock";
+    btn.disabled = !!reason;
+    lab.textContent = reason || `Issue card & pay ${inr(pr.total_due, pr.currency)}`;
+  }
+
+  async function issue(){
+    const btn = $("issueBtn"); btn.disabled = true; btn.classList.add("busy"); $("issueLabel").textContent = "Issuing card…";
+    let r;
+    try {
+      if (!demo) {
+        const res = await fetch("checkout", {method:"POST", headers:{"Content-Type":"application/json","Accept":"application/json"}, body: JSON.stringify({order_id: current})});
+        r = {status: res.status, body: await res.json().catch(() => ({}))};
+      }
+    } catch (e) { demo = true; }
+    if (demo) { await new Promise(ok => setTimeout(ok, 450)); r = demoIssue(current); }
+    btn.classList.remove("busy");
+    const rc = $("receipt"); rc.hidden = false;
+    if (r.status === 201) {
+      const p = r.body.payment;
+      rc.className = "receipt ok";
+      rc.innerHTML = `<b>Card issued · payment ${p.payment_id}</b>${r.body.product.name} for ${r.body.customer.full_name}. Charged ${inr(p.total_due)}. Request ${r.body.request_id || ""}`;
+    } else {
+      const msg = {already_issued:"This order was already issued.", out_of_stock:"No cards left in stock for this product.", kyc_not_verified:"The customer's KYC isn't verified.", reserved_for_monitoring:"ORD-1001 is the canary's order and is never issued.", order_not_found:"Order not found."}[r.body.error] || `Failed (HTTP ${r.status}): ${r.body.error || "error"}`;
+      rc.className = "receipt warn"; rc.innerHTML = `<b>Not issued</b>${msg}`;
+    }
+    await run(); loadPayments();
+  }
+
+  async function loadPayments(){
+    let b = null;
+    if (!demo) {
+      try { const res = await fetch("api/payments?limit=6", {headers:{"Accept":"application/json"}});
+        if ((res.headers.get("content-type")||"").includes("application/json")) b = await res.json(); } catch (e) {}
+    }
+    if (!b) b = {payments: demoPayments.slice(0,6), payment_count: demoPayments.length, collected: demoPayments.reduce((t,p)=>t+Number(p.total_due),0)};
+    const list = Array.isArray(b.payments) ? b.payments : [];
+    const count = b.payment_count || 0;
+    $("payTotal").textContent = count ? `${count.toLocaleString("en-IN")} issued · ${inr(b.collected || 0)} collected` : "";
+    if (!list.length) return;
+    $("pays").innerHTML = list.map(p => `<div class="payrow"><span class="mono">PAY ${p.payment_id}</span><span><b>${p.order_id}</b> <span class="tiny">${p.sku.replace("CARD-","")} · ${p.customer_id}</span></span><span>${inr(p.total_due)}</span></div>`).join("");
   }
 
   function renderFail(r){
@@ -358,6 +442,7 @@
     $("alert").classList.add("show");
     $("stBadge").textContent = "Unknown"; $("stBadge").className = "badge bad";
     waterfall(null, b.dependency);
+    setIssue(null);
   }
 
   function waterfall(t, failed){
@@ -404,12 +489,13 @@
     setLive(ok ? (slow ? "warn":"ok") : "bad", ok ? (slow ? "Degraded · slow" : "All services healthy") : "Checkout failing");
     history.push({ms: ok ? r.ms : 0, ok}); spark();
     btn.disabled = false; btn.classList.remove("busy");
-    $("runLabel").textContent = ok ? (r.body.checkout_status === "CONFIRMED" ? "Run checkout again" : "Join waitlist") : "Retry checkout";
+    $("runLabel").textContent = ok ? "Refresh checkout" : "Retry checkout";
   }
 
   // ---------- events ----------
-  $("orderChips").addEventListener("click", e => { const b = e.target.closest("[data-order]"); if(!b) return; current = b.dataset.order; chips(); run(); });
+  $("orderChips").addEventListener("click", e => { const b = e.target.closest("[data-order]"); if(!b) return; current = b.dataset.order; $("receipt").hidden = true; chips(); run(); });
   $("runBtn").addEventListener("click", run);
+  $("issueBtn").addEventListener("click", issue);
   $("copyRid").addEventListener("click", () => { const t = $("rid").textContent; try { navigator.clipboard.writeText(t); $("copyRid").textContent="Copied"; setTimeout(()=>$("copyRid").textContent="Copy",1200);} catch(e){} });
   $("auto").addEventListener("change", e => { clearInterval(timer); if (e.target.checked) timer = setInterval(run, 5000); });
   $("sim").addEventListener("click", e => { const b = e.target.closest("[data-sim]"); if(!b) return;
@@ -420,7 +506,7 @@
     if (!v) return; if (demo && !D.orders[v]) { $("orderTotal").textContent = "Demo data has ORD-1001 to ORD-1004 only"; return; }
     current = v; chips(); run(); });
 
-  chips(); loadOrders(); run();
+  chips(); loadOrders(); run(); loadPayments();
 })();
 </script>
 </body>

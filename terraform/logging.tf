@@ -44,6 +44,16 @@ module "logging_eks" {
         | sort p99_ms desc
       EOT
     }
+    card-issuances = {
+      name           = "${var.project}/eks/card-issuances"
+      log_group_keys = ["application"]
+      query          = <<-EOT
+        filter log_processed.message = "card issuance" or log_processed.message = "card issued" or log_processed.message like /reservation/
+        | fields @timestamp, log_processed.service as service, log_processed.order_id as order_id, log_processed.status as status, log_processed.result as result, log_processed.payment_id as payment_id, log_processed.request_id as request_id
+        | sort @timestamp desc
+        | limit 50
+      EOT
+    }
     canary-results = {
       name           = "${var.project}/eks/canary-results"
       log_group_keys = ["application"]
@@ -135,6 +145,16 @@ module "logging_ec2" {
       query          = <<-EOT
         fields @timestamp, @message
         | filter @message like /FATAL|ERROR|shutdown|ready to accept|duration:/
+        | sort @timestamp desc
+        | limit 50
+      EOT
+    }
+    teller-transactions = {
+      name           = "${var.project}/ec2/teller-transactions"
+      log_group_keys = ["app"]
+      query          = <<-EOT
+        filter message = "teller transaction"
+        | fields @timestamp, status, txn_type, account_no, amount_inr, txn_id, error, latency_ms, request_id
         | sort @timestamp desc
         | limit 50
       EOT

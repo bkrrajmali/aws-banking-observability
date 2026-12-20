@@ -82,11 +82,9 @@ def load(cur, customers: int, orders: int) -> dict:
         [(*row[:7], Json(row[7])) for row in p])
     execute_values(cur, """
         INSERT INTO inventory.card_stock (sku, issuance_center, available_units, reserved_units)
-        VALUES %s ON CONFLICT (sku) DO UPDATE SET issuance_center = EXCLUDED.issuance_center,
-          available_units = EXCLUDED.available_units, reserved_units = EXCLUDED.reserved_units, updated_at = now()""", s)
+        VALUES %s ON CONFLICT (sku) DO NOTHING""", s)
     execute_values(cur, """
         INSERT INTO orders.card_orders (order_id, customer_id, sku, quantity, channel, status, created_at)
-        VALUES %s ON CONFLICT (order_id) DO UPDATE SET customer_id = EXCLUDED.customer_id, sku = EXCLUDED.sku,
-          quantity = EXCLUDED.quantity, channel = EXCLUDED.channel, status = EXCLUDED.status, created_at = EXCLUDED.created_at""",
+        VALUES %s ON CONFLICT (order_id) DO NOTHING""",
         o, page_size=500)
     return {"dummy_customers": len(c), "dummy_products": len(p), "dummy_orders": len(o)}
