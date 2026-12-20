@@ -99,6 +99,43 @@ pl=$(curl -s "127.0.0.1:18080/api/payments?limit=5"); echo "$pl" | jq -e '.payme
 denied=$(psql "postgresql://svc_catalog:local-dev-only@127.0.0.1:$PGPORT_LOCAL/bankdb" -tAc "update catalog.card_products set annual_fee = 0" 2>&1 || true)
 [[ "$denied" == *"permission denied"* ]] && ok "catalog stays read-only (UPDATE denied)" || bad "catalog writable: $denied"
 
+step "On-call practice: RDS fault scenarios (jobs.chaos) against local PostgreSQL"
+CH=(env BOOTSTRAP_MODE=local MASTER_USER=bankadmin MASTER_PASSWORD=x python3 -m jobs.chaos)
+co() { curl -s -o /dev/null -m 6 -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-4321"; }
+waiting() { "${PSQL[@]}" -d bankdb -tAc "select count(*) from pg_stat_activity where application_name='$1' and ${2:-true}"; }
+term() { "${PSQL[@]}" -d bankdb -tAc "select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name='$1'" >/dev/null; }
+"${CH[@]}" sql "select count(*) as orders from orders.card_orders" | grep -q 5000 && ok "rds-sql: master-user SQL prints rows" || bad "chaos sql"
+"${CH[@]}" revoke-stock >/dev/null; c=$(co)
+[ "$c" != 200 ] && ok "eks-checkout-availability fault: privileges revoked -> checkout $c" || bad "checkout still 200 after revoke"
+grep -q "permission denied" "$WORK/inventory.log" && ok "inventory log shows 'permission denied' (the clue in the runbook)" || bad "no permission denied in inventory log"
+BOOTSTRAP_MODE=local MASTER_USER=bankadmin MASTER_PASSWORD=x LOCAL_ROLE_PASSWORD=local-dev-only python3 -m jobs.db_bootstrap >/dev/null
+[ "$(co)" = 200 ] && ok "runbook fix: re-run db-bootstrap -> checkout 200" || bad "bootstrap did not restore grants"
+CHAOS_MINUTES=1 "${CH[@]}" lock-payments >"$WORK/lock.log" 2>&1 & LP=$!; sleep 4
+[ "$(waiting statement-export "wait_event_type='Lock'")" -ge 4 ] && ok "rds-db-load fault: statement-export sessions queued behind a lock" || bad "no lock waiters"
+"${PSQL[@]}" -d bankdb -tAc "select string_agg(distinct application_name, ',') from pg_stat_activity where pid in (select unnest(pg_blocking_pids(pid)) from pg_stat_activity)" | grep -q schema-migration \
+  && ok "pg_blocking_pids() names the blocker: schema-migration" || bad "blocker not found"
+term schema-migration; sleep 3
+[ "$(waiting statement-export "wait_event_type='Lock'")" = 0 ] && ok "runbook fix: terminate the blocker -> queue drains" || bad "still waiting"
+kill $LP 2>/dev/null || true; wait $LP 2>/dev/null || true; term statement-export
+CHAOS_MINUTES=1 "${CH[@]}" lock-stock >/dev/null 2>&1 & LS=$!; sleep 3
+c=$(co); [ "$c" != 200 ] && ok "rds-impacting-eks-checkout fault: card_stock locked -> checkout $c" || bad "checkout not affected by lock"
+term schema-migration; sleep 2; [ "$(co)" = 200 ] && ok "terminate blocker -> checkout 200" || bad "checkout not back"
+kill $LS 2>/dev/null || true; wait $LS 2>/dev/null || true; term stock-report
+CHAOS_MINUTES=0.5 "${CH[@]}" cpu 2 >/dev/null 2>&1 & CP=$!; sleep 3
+[ "$(waiting month-end-report "state='active'")" = 2 ] && ok "rds-cpu fault: 2 month-end-report queries running" || bad "cpu sessions"
+kill $CP 2>/dev/null || true; wait $CP 2>/dev/null || true; sleep 1
+[ "$(waiting month-end-report "state='active'")" = 2 ] && ok "killing the client does NOT stop the query (why the runbook uses pg_terminate_backend)" || bad "query stopped with client"
+term month-end-report; sleep 1; [ "$(waiting month-end-report)" = 0 ] && ok "pg_terminate_backend stops it" || bad "still running"
+CHAOS_MINUTES=0.1 "${CH[@]}" connections 20 >/dev/null 2>&1 & CN=$!; sleep 3
+[ "$(waiting statement-mailer)" = 20 ] && ok "rds-connections fault: 20 idle statement-mailer connections" || bad "connections $(waiting statement-mailer)"
+wait $CN 2>/dev/null || true
+CHAOS_MINUTES=0.05 "${CH[@]}" fill 0.02 >/dev/null && [ "$("${PSQL[@]}" -d bankdb -tAc "select pg_total_relation_size('chaos.archive_2019') > 15000000")" = t ] \
+  && ok "rds-storage fault: incompressible archive rows written" || bad "fill"
+CHAOS_MINUTES=0.05 "${CH[@]}" write-load 2 >/dev/null && [ "$("${PSQL[@]}" -d bankdb -tAc "select count(*) > 0 from chaos.bulk_import")" = t ] && ok "rds-write-lat fault: bulk import writes" || bad "write-load"
+CHAOS_MINUTES=0.05 "${CH[@]}" read-load 0.01 2 >/dev/null && ok "rds-read-lat fault: table built, random reads ran" || bad "read-load"
+CHAOS_MINUTES=0.05 "${CH[@]}" memory 1 64MB >/dev/null && ok "rds-memory fault: big in-memory sorts ran" || bad "memory"
+"${PSQL[@]}" -d bankdb -c "DROP SCHEMA chaos CASCADE" >/dev/null && ok "clean-up: chaos schema dropped" || bad "drop chaos"
+
 step "Canary (dry-run metrics)"
 CHECKOUT_URL="http://127.0.0.1:18080/checkout?order_id=ORD-1001" METRICS_DRY_RUN=1 python3 -m jobs.checkout_canary > "$WORK/canary.out" && ok "canary PASS" || bad "canary failed"
 grep -q '"result": "PASS"' "$WORK/canary.out" && grep -q '"MetricName": "Latency"' "$WORK/canary.out" && ok "canary emits Availability=1 + Latency" || bad "canary output"
@@ -209,6 +246,30 @@ grep -q '"message": "atm withdrawal"' "$WORK/monolith-traffic.log" && ok "withdr
 [ "$(q "select count(*) from branch.accounts where balance_inr < 0")" = 0 ] && ok "no account went negative" || bad "negative balances"
 [ "$(q "select count(*) from branch.atm_cassettes where notes_loaded < 0")" = 0 ] && ok "no cassette went negative" || bad "negative cassettes"
 kill "$TPID" 2>/dev/null || true
+
+step "On-call practice: EC2 PostgreSQL fault scenarios (chaos_ec2.py)"
+CE=(env PGHOST=127.0.0.1 PGPORT="$PGPORT_LOCAL" PGUSER=branchapp PGPASSWORD=branch python3 "$ROOT/apps/monolith/chaos_ec2.py")
+bq() { "${PSQL[@]}" -d branchbank -tAc "$1"; }
+bq "REVOKE ALL ON ALL TABLES IN SCHEMA branch FROM branchapp"
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 503 ] && ok "ec2-stock-availability fault: privileges revoked -> /stock 503" || bad "stock not 503 after revoke"
+bq "GRANT ALL ON ALL TABLES IN SCHEMA branch TO branchapp"
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 200 ] && ok "runbook fix: GRANT back -> /stock 200" || bad "stock not back"
+CHAOS_MINUTES=0.15 "${CE[@]}" connections >/dev/null 2>&1 & EC=$!; sleep 4
+n=$(bq "select count(*) from pg_stat_activity where application_name='batch-sync'"); [ "$n" -ge 30 ] && ok "ec2-pg-connections fault: $n batch-sync connections (and climbing)" || bad "batch-sync=$n"
+out=$(hc | tail -1); echo "$out" | jq -e '.postgres.connections_used_pct > 80' >/dev/null && ok "healthcheck: connections_used_pct $(echo "$out" | jq .postgres.connections_used_pct) > 80" || bad "conn pct $out"
+kill $EC 2>/dev/null || true; wait $EC 2>/dev/null || true
+d0=$(bq "select deadlocks from pg_stat_database where datname='branchbank'")
+CHAOS_MINUTES=0.2 "${CE[@]}" deadlocks >/dev/null 2>&1 || true
+d1=$(bq "select deadlocks from pg_stat_database where datname='branchbank'")
+[ "$d1" -gt "$d0" ] && ok "ec2-pg-deadlocks fault: $((d1 - d0)) deadlocks detected" || bad "no deadlocks"
+hc >/dev/null
+CHAOS_MINUTES=0.4 CHAOS_CACHE_TABLE_MB=200 "${CE[@]}" cache >/dev/null 2>&1 & CC=$!
+for _ in $(seq 1 60); do grep -q . <(bq "select 1 from pg_stat_activity where application_name='analytics-export' and query like 'SELECT count%'") && break; sleep 1; done
+hc >/dev/null; sleep 6; out=$(hc | tail -1)
+echo "$out" | jq -e '.postgres.cache_hit_pct < 90' >/dev/null && ok "ec2-pg-cache-hit fault: hit ratio over the last interval $(echo "$out" | jq .postgres.cache_hit_pct)% < 90" || bad "cache $out"
+kill $CC 2>/dev/null || true; wait $CC 2>/dev/null || true; bq "select pg_terminate_backend(pid) from pg_stat_activity where application_name='analytics-export'" >/dev/null
+bq "DROP TABLE IF EXISTS branch.analytics_events"; hc >/dev/null; sleep 2; out=$(hc | tail -1)
+echo "$out" | jq -e '.postgres.cache_hit_pct >= 90' >/dev/null && ok "after the fix the per-minute ratio recovers ($(echo "$out" | jq .postgres.cache_hit_pct)%)" || bad "cache not back $out"
 
 step "Drill 3 (local): stop PostgreSQL"
 "${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -m fast stop >/dev/null

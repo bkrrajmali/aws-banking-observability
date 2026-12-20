@@ -26,6 +26,7 @@ locals {
     "branch_monolith.py",
     "seed.sql",
     "branch-healthcheck.sh",
+    "chaos_ec2.py",
     "amazon-cloudwatch-agent.json",
     "static/index.html",
     "systemd/branch-monolith.service",

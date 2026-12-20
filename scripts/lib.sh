@@ -81,18 +81,63 @@ PY
 
 checkout() { incluster_get "http://gateway.$NS.svc.cluster.local/checkout?order_id=${1:-ORD-1001}" "${2:-drill-$(date +%s)}"; }
 
-# Run a shell command on the EC2 monolith through SSM Run Command and print stdout.
-ssm_run() {
-  local cmd="$1" cid status
-  cid=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+# Run a shell command on an EC2 instance through SSM Run Command and print stdout (+ stderr).
+ssm_run_on() {
+  local iid="$1" cmd="$2" cid status
+  cid=$(aws ssm send-command --instance-ids "$iid" --document-name AWS-RunShellScript \
         --comment "banking-obs lab" --parameters "$(jq -cn --arg c "$cmd" '{commands:[$c]}')" \
         --query Command.CommandId --output text)
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 60); do
     sleep 2
-    status=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+    status=$(aws ssm get-command-invocation --command-id "$cid" --instance-id "$iid" --query Status --output text 2>/dev/null || echo Pending)
     case "$status" in Success|Failed|Cancelled|TimedOut) break ;; esac
   done
-  aws ssm get-command-invocation --command-id "$cid" --instance-id "$INSTANCE_ID" --query StandardOutputContent --output text
+  aws ssm get-command-invocation --command-id "$cid" --instance-id "$iid" --query '[StandardOutputContent,StandardErrorContent]' --output text
+}
+# Same, on the branch monolith.
+ssm_run() { ssm_run_on "$INSTANCE_ID" "$1"; }
+
+# ---- RDS access from inside the cluster (master user via the db-bootstrap service account) ----
+app_image() { cat "$BUILD/image.txt" 2>/dev/null || echo "$(tf_out ecr_repository_url):latest"; }
+
+# k8s_db_pod_spec <name> <restartPolicy> <args...>: pod spec JSON that runs python -m jobs.chaos <args>
+k8s_db_pod_spec() {
+  local name="$1" restart="$2"; shift 2
+  jq -cn --arg n "$name" --arg img "$(app_image)" --arg arn "$(tf_out rds_master_secret_arn)" \
+        --arg mins "${CHAOS_MINUTES:-30}" --arg r "$restart" --args '{
+    serviceAccountName: "db-bootstrap", restartPolicy: $r,
+    securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: "RuntimeDefault"}},
+    containers: [{name: $n, image: $img, command: (["python", "-m", "jobs.chaos"] + $ARGS.positional),
+      envFrom: [{configMapRef: {name: "banking-config"}}],
+      env: [{name: "RDS_SECRET_ARN", value: $arn}, {name: "CHAOS_MINUTES", value: $mins}],
+      resources: {requests: {cpu: "50m", memory: "96Mi"}, limits: {cpu: "1", memory: "512Mi"}},
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}' "$@"
+}
+
+# rds_sql "<SQL>": run SQL on RDS as the master user and print the result.
+rds_sql() {
+  local pod phase=""; pod="dba-console-$(date +%s)"
+  jq -n --arg n "$pod" --argjson spec "$(k8s_db_pod_spec "$pod" Never sql "$1")" \
+    '{apiVersion: "v1", kind: "Pod", metadata: {name: $n, namespace: "banking", labels: {app: "dba-console"}}, spec: $spec}' \
+    | kubectl apply -f - >/dev/null
+  for _ in $(seq 1 60); do
+    phase=$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 2
+  done
+  kubectl -n "$NS" logs "$pod" 2>/dev/null | grep -v '"service": "chaos"' || true
+  kubectl -n "$NS" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+  [ "$phase" = Succeeded ]
+}
+
+# db_job <job-name> <args...>: start a background Job that runs python -m jobs.chaos <args> against RDS.
+db_job() {
+  local name="$1"; shift
+  kubectl -n "$NS" delete job "$name" --ignore-not-found >/dev/null
+  jq -n --arg n "$name" --argjson spec "$(k8s_db_pod_spec "$name" Never "$@")" --argjson dl "$(( ${CHAOS_MINUTES:-30} * 60 + 900 ))" \
+    '{apiVersion: "batch/v1", kind: "Job", metadata: {name: $n, namespace: "banking", labels: {app: $n}},
+      spec: {backoffLimit: 0, activeDeadlineSeconds: $dl, ttlSecondsAfterFinished: 3600,
+             template: {metadata: {labels: {app: $n}}, spec: $spec}}}' | kubectl apply -f - >/dev/null
 }
 
 alarm_state() {

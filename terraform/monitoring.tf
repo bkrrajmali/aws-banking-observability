@@ -17,6 +17,8 @@ locals {
 
   k8s_services = ["gateway", "orders", "customers", "catalog", "inventory"]
   a            = var.alarms
+  # Every alarm email links to its runbook: docs/runbooks/<scope>-<key>.md
+  runbook = "Runbook: ${trimsuffix(var.observability.runbook_base_url, "/")}"
 }
 
 # =============================== EKS =======================================
@@ -26,10 +28,10 @@ module "monitoring_eks" {
   name         = "${local.name}-eks"
   alarm_emails = local.alarm_emails
 
-  metric_alarms = merge(
+  metric_alarms = { for k, v in merge(
     {
       checkout-availability = {
-        description         = "EKS end-to-end checkout canary failing (HTTP status or payload validation). Runbook: docs/incident-drills.md#drill-1"
+        description         = "EKS end-to-end checkout canary failing (HTTP status or payload validation)."
         namespace           = local.metric_ns
         metric_name         = "Availability"
         dimensions          = local.eks_dims
@@ -40,7 +42,7 @@ module "monitoring_eks" {
         treat_missing_data  = "breaching" # a silent canary is a failing canary
       }
       checkout-latency = {
-        description         = "Successful checkout latency above ${local.a.checkout_latency_ms} ms. Runbook: docs/incident-drills.md#drill-2"
+        description         = "Successful checkout latency above ${local.a.checkout_latency_ms} ms."
         namespace           = local.metric_ns
         metric_name         = "Latency"
         dimensions          = local.eks_dims
@@ -84,11 +86,11 @@ module "monitoring_eks" {
         treat_missing_data  = "breaching"
       }
     },
-  )
+  ) : k => merge(v, { description = trimspace("${try(v.description, "")} ${local.runbook}/eks-${k}.md") }) }
 
   composite_alarms = {
     checkout-impact = {
-      description = "Checkout canary failing AND at least one microservice has no running pods (likely cause found)."
+      description = "Checkout canary failing AND at least one microservice has no running pods (likely cause found). ${local.runbook}/eks-checkout-impact.md"
       alarm_rule  = "ALARM(\"${local.name}-eks-checkout-availability\") AND (${join(" OR ", [for s in local.k8s_services : "ALARM(\"${local.name}-eks-${s}-no-running-pods\")"])})"
     }
   }
@@ -118,10 +120,10 @@ module "monitoring_ec2" {
   name         = "${local.name}-ec2"
   alarm_emails = local.alarm_emails
 
-  metric_alarms = {
+  metric_alarms = { for k, v in {
     # ---- application (systemd timer) ----
     stock-availability = {
-      description         = "EC2 branch monolith /stock check failing. Runbook: docs/incident-drills.md#drill-3"
+      description         = "EC2 branch monolith /stock check failing."
       namespace           = local.metric_ns
       metric_name         = "Availability"
       dimensions          = local.ec2_dims
@@ -153,6 +155,7 @@ module "monitoring_ec2" {
       treat_missing_data  = "breaching"
     }
     cpu-high = {
+      description         = "EC2 CPU above ${local.a.ec2_cpu_pct}% for 15 minutes."
       namespace           = "AWS/EC2"
       metric_name         = "CPUUtilization"
       dimensions          = { InstanceId = module.monolith.instance_id }
@@ -162,6 +165,7 @@ module "monitoring_ec2" {
       treat_missing_data  = "notBreaching"
     }
     memory-high = {
+      description         = "EC2 memory used above ${local.a.ec2_memory_pct}% (CloudWatch Agent)."
       namespace           = "CWAgent"
       metric_name         = "mem_used_percent"
       dimensions          = { InstanceId = module.monolith.instance_id }
@@ -172,6 +176,7 @@ module "monitoring_ec2" {
       treat_missing_data  = "notBreaching"
     }
     disk-high = {
+      description         = "EC2 root disk used above ${local.a.ec2_disk_pct}% (CloudWatch Agent)."
       namespace           = "CWAgent"
       metric_name         = "disk_used_percent"
       dimensions          = { InstanceId = module.monolith.instance_id }
@@ -267,7 +272,7 @@ module "monitoring_ec2" {
       threshold           = 0
       treat_missing_data  = "notBreaching"
     }
-  }
+  } : k => merge(v, { description = trimspace("${try(v.description, "")} ${local.runbook}/ec2-${k}.md") }) }
 
   dashboard_widgets = local.ec2_widgets
 }
@@ -294,7 +299,7 @@ module "monitoring_rds" {
 
   metric_alarms = {
     for k, v in local.rds_alarms : k => {
-      description         = v.desc
+      description         = "${v.desc}. ${local.runbook}/rds-${k}.md"
       namespace           = "AWS/RDS"
       metric_name         = v.metric
       dimensions          = local.rds_dims
@@ -311,7 +316,7 @@ module "monitoring_rds" {
   # page the RDS owners with that context.
   composite_alarms = {
     impacting-eks-checkout = {
-      description = "EKS checkout is failing or slow AND RDS shows a health alarm: database is the likely cause."
+      description = "EKS checkout is failing or slow AND RDS shows a health alarm: database is the likely cause. ${local.runbook}/rds-impacting-eks-checkout.md"
       alarm_rule  = "(ALARM(\"${module.monitoring_eks.metric_alarm_names["checkout-availability"]}\") OR ALARM(\"${module.monitoring_eks.metric_alarm_names["checkout-latency"]}\")) AND (${join(" OR ", [for k, _ in local.rds_alarms : "ALARM(\"${local.name}-rds-${k}\")"])})"
     }
   }

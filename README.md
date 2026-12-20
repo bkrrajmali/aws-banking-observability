@@ -120,7 +120,8 @@ aws-banking-observability/
 ├── Makefile                           ← make deploy | validate | drill1 STEP=start | teardown …
 ├── docs/
 │   ├── observability-guide.md         ← per component: what it monitors + how to verify
-│   ├── incident-drills.md             ← 3 drills: steps, expected signals, troubleshooting, recovery
+│   ├── incident-drills.md             ← 4 drills: steps, expected signals, troubleshooting, recovery
+│   ├── runbooks/                      ← one runbook per alarm (32), linked from every alarm email
 │   ├── logs-insights-queries.md       ← sample CloudWatch Logs Insights queries
 │   └── validation-report.md           ← what was checked locally vs. what needs AWS
 ├── terraform/
@@ -156,7 +157,8 @@ aws-banking-observability/
 │   ├── lib.sh  00-check-prereqs.sh  01-deploy-infra.sh  02-build-and-push.sh
 │   ├── 03-deploy-k8s.sh  04-validate.sh  05-open-apps.sh  06-refresh-monolith.sh  99-teardown.sh
 │   ├── drills/drill-1-inventory-down.sh  drill-2-inventory-latency.sh  drill-3-ec2-postgres-stop.sh  drill-4-atm-cash-out.sh
-│   └── local/local-e2e-test.sh        ← AWS-free end-to-end test (30 checks)
+│   ├── chaos.sh  rds-sql.sh  ec2-shell.sh   (on-call practice: break any alarm; SQL on RDS; shell on EC2)
+│   └── local/local-e2e-test.sh        ← AWS-free end-to-end test (110+ checks)
 └── local/docker-compose.yaml          ← laptop stack without AWS
 ```
 
@@ -338,6 +340,56 @@ Settings are stored in `branch.settings`, so they survive restarts. Set `ATM_TRA
 
 **Drill 4** (`make drill4 STEP=start|verify|recover`) switches on rush hour, empties ATM-AW-12, waits for both alarms, then refills and waits for OK.
 
+## 4.9 On-call practice: fire every alarm, then fix it yourself
+
+Every one of the 32 alarms (30 metric alarms plus 2 composites) has:
+- a **real fault you can inject**: `scripts/chaos.sh break <alarm>`;
+- a **runbook**: `docs/runbooks/<alarm>.md`. **The alarm email links to it.**
+
+Each runbook has the same five sections: confirm, find the cause, fix, verify, prevent.
+
+```bash
+scripts/chaos.sh list                      # all 32, with how long each takes to fire
+scripts/chaos.sh break ec2-pg-deadlocks    # break one thing on purpose
+scripts/chaos.sh random                    # game day: something breaks and you are not told what
+scripts/chaos.sh status                    # which alarms are in ALARM right now
+scripts/chaos.sh check                     # after your fix: time to detect and time to resolve (logged)
+scripts/chaos.sh reveal                    # give up: what was broken
+scripts/chaos.sh undo                      # emergency auto-fix
+```
+
+**The loop:**
+1. Break something.
+2. The alarm email arrives with a runbook link.
+3. Investigate with `kubectl`, `scripts/rds-sql.sh "<SQL>"` (SQL on the private RDS), `scripts/ec2-shell.sh "<cmd>"` (shell on the branch server or, with `--node`, on an EKS node), the dashboards and the saved log searches.
+4. Fix it yourself.
+5. Run `scripts/chaos.sh check`.
+
+**The faults are realistic culprits, not switches:**
+- a permissions clean-up script that revokes grants;
+- a bad deploy (wrong image tag, impossible node selector, 24 MiB memory limit) that uses the `Recreate` strategy;
+- a Service selector typo;
+- kubelet stopped on a node;
+- a network script that downs the server's interface;
+- a config edit PostgreSQL can't parse;
+- runaway batch services (`report-builder`, `cache-warmer`, `batch-sync`, `monthly-report`, `analytics-export`, `interest-posting`);
+- RDS Jobs with believable names (`month-end-report`, `statement-mailer`, `bulk-import`, `fraud-scoring`, `risk-model`, `schema-migration`) that show up in `pg_stat_activity` and Database Insights.
+
+**Before the first run:**
+- rebuild the image so it contains the RDS fault runner: `scripts/02-build-and-push.sh`, then `scripts/03-deploy-k8s.sh`;
+- `scripts/01-deploy-infra.sh` adds the runbook links to the alarms and uploads `chaos_ec2.py`;
+- `scripts/06-refresh-monolith.sh` copies it to the server.
+
+**Good to know:**
+- `random` picks only from alarms that fire within about 10 minutes. `random --all` includes the slow ones:
+  - `eks-node-cpu-high` and `ec2-cpu-high` use 5-minute periods (about 20 minutes);
+  - `rds-storage` fills the disk in safe steps (about 30 minutes);
+  - `rds-read-lat` first builds an 8 GiB table.
+- **RDS load faults are real load.** Write/read latency, queue depth and memory usually cross their thresholds on a db.t4g.medium, but a quiet instance can sometimes absorb them. If an alarm doesn't fire within about 15 minutes, read the graphs anyway; that is the lesson.
+- `rds-storage` may trigger **storage autoscaling** (20 → 25+ GiB). Allocated storage can't be shrunk afterwards; the cost is about $0.08 per GiB-month.
+- `ec2-status-check-failed` cuts the server off the network. Session Manager can't reach it, so the fix is a reboot (`aws ec2 reboot-instances`).
+- Only one fault at a time. `check` won't score a fault you cleared with `undo`.
+
 ## 5. Why an end-to-end check *and* `/healthz`?
 
 `/healthz` on every service answers "is this process alive and serving HTTP?" It deliberately **never touches the database or other services**:
@@ -429,5 +481,6 @@ aws resourcegroupstaggingapi get-resources --tag-filters Key=Project,Values=bank
 ## 9. Where to go next
 - **Per-component monitoring and verification:** [docs/observability-guide.md](docs/observability-guide.md)
 - **Incident drills:** [docs/incident-drills.md](docs/incident-drills.md)
+- **Runbooks, one per alarm:** [docs/runbooks/](docs/runbooks/README.md)
 - **Logs Insights queries:** [docs/logs-insights-queries.md](docs/logs-insights-queries.md)
 - **Validation report (local vs AWS):** [docs/validation-report.md](docs/validation-report.md)

@@ -140,6 +140,7 @@ variable "observability" {
   description = "Notifications, log retention, custom metrics and trace sampling."
   type = object({
     alarm_email        = optional(string, "")
+    runbook_base_url   = optional(string, "https://github.com/bkrrajmali/aws-banking-observability/blob/main/docs/runbooks")
     log_retention_days = optional(number, 7)
     metric_namespace   = optional(string, "BankingObs/Synthetics")
 

@@ -42,7 +42,7 @@ if [ "$pg_ok" = 1 ]; then
     round(100.0 * (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend') / current_setting('max_connections')::int, 2),
     round(coalesce((SELECT max(extract(epoch FROM now() - query_start)) FROM pg_stat_activity
                     WHERE state = 'active' AND backend_type = 'client backend' AND pid <> pg_backend_pid()), 0)::numeric, 1),
-    round(coalesce(100.0 * sum(blks_hit) / nullif(sum(blks_hit) + sum(blks_read), 0), 100)::numeric, 2),
+    coalesce(sum(blks_hit), 0)::bigint || ':' || coalesce(sum(blks_read), 0)::bigint,
     coalesce(sum(deadlocks), 0),
     pg_database_size('${PGDATABASE:-branchbank}')
   FROM pg_stat_database"
@@ -57,6 +57,12 @@ if [ "$pg_ok" = 1 ]; then
     prev=$(cat "$state_dir/deadlocks" 2>/dev/null || echo "$deadlocks")
     echo "$deadlocks" > "$state_dir/deadlocks" 2>/dev/null
     dl_delta=$(( deadlocks >= prev ? deadlocks - prev : 0 ))   # counter resets on restart
+    # Buffer cache hit ratio over the last minute (a lifetime ratio hides a new problem).
+    hits=${hit%%:*}; reads=${hit##*:}
+    prev_blk=$(cat "$state_dir/blocks" 2>/dev/null || echo "$hit")
+    echo "$hit" > "$state_dir/blocks" 2>/dev/null
+    dh=$(( hits - ${prev_blk%%:*} )); dr=$(( reads - ${prev_blk##*:} ))
+    if [ "$dh" -lt 0 ] || [ "$dr" -lt 0 ] || [ $((dh + dr)) -eq 0 ]; then hit=100; else hit=$(awk -v h="$dh" -v r="$dr" 'BEGIN{printf "%.2f", 100*h/(h+r)}'); fi
     dims_db="[{\"Name\":\"Application\",\"Value\":\"$APP\"},{\"Name\":\"Component\",\"Value\":\"postgresql\"}]"
     db_metrics=",{\"MetricName\":\"Connections\",\"Dimensions\":$dims_db,\"Value\":$conns,\"Unit\":\"Count\"}
       ,{\"MetricName\":\"ConnectionsUsedPct\",\"Dimensions\":$dims_db,\"Value\":$conn_pct,\"Unit\":\"Percent\"}
