@@ -273,7 +273,7 @@
   const $ = id => document.getElementById(id);
   const inr = (v, cur="INR") => new Intl.NumberFormat("en-IN",{style:"currency",currency:cur,maximumFractionDigits:2}).format(Number(v));
   const isStatic = location.protocol === "file:" || location.protocol === "about:" || location.protocol === "blob:" || location.pathname.endsWith(".html");
-  let demo = isStatic, sim = null, current = "ORD-1001", history = [], timer = null;
+  let demo = isStatic, sim = null, current = "ORD-1001", history = [], timer = null, liveSeen = false;
 
   // ---------- demo dataset (mirrors jobs/db_bootstrap.py seed) ----------
   const D = {
@@ -348,7 +348,7 @@
     try {
       const r = await fetch("api/orders?limit=8", {headers:{"Accept":"application/json"}});
       if (!(r.headers.get("content-type") || "").includes("application/json")) throw new Error("no backend");
-      const b = await r.json();
+      const b = await r.json(); liveSeen = true;
       if (Array.isArray(b.orders) && b.orders.length) {
         ORDERS = b.orders.map(o => ({id: o.order_id, who: o.sku.replace("CARD-", "")}));
         $("orderTotal").textContent = `${b.total.toLocaleString("en-IN")} orders in RDS`;
@@ -406,7 +406,9 @@
         const res = await fetch("checkout", {method:"POST", headers:{"Content-Type":"application/json","Accept":"application/json"}, body: JSON.stringify({order_id: current})});
         r = {status: res.status, body: await res.json().catch(() => ({}))};
       }
-    } catch (e) { demo = true; }
+    } catch (e) {
+      if (liveSeen) r = {status: 0, body: {error: "connection_lost"}}; else demo = true;
+    }
     if (demo) { await new Promise(ok => setTimeout(ok, 450)); r = demoIssue(current); }
     btn.classList.remove("busy");
     const rc = $("receipt"); rc.hidden = false;
@@ -415,7 +417,7 @@
       rc.className = "receipt ok";
       rc.innerHTML = `<b>Card issued · payment ${p.payment_id}</b>${r.body.product.name} for ${r.body.customer.full_name}. Charged ${inr(p.total_due)}. Request ${r.body.request_id || ""}`;
     } else {
-      const msg = {already_issued:"This order was already issued.", out_of_stock:"No cards left in stock for this product.", kyc_not_verified:"The customer's KYC isn't verified.", reserved_for_monitoring:"ORD-1001 is the canary's order and is never issued.", order_not_found:"Order not found."}[r.body.error] || `Failed (HTTP ${r.status}): ${r.body.error || "error"}`;
+      const msg = {already_issued:"This order was already issued.", out_of_stock:"No cards left in stock for this product.", kyc_not_verified:"The customer's KYC isn't verified.", reserved_for_monitoring:"ORD-1001 is the canary's order and is never issued.", order_not_found:"Order not found.", connection_lost:"No answer from the gateway: check that kubectl port-forward is still running, then try again."}[r.body.error] || `Failed (HTTP ${r.status}): ${r.body.error || "error"}`;
       rc.className = "receipt warn"; rc.innerHTML = `<b>Not issued</b>${msg}`;
     }
     await run(); loadPayments();
@@ -437,7 +439,7 @@
 
   function renderFail(r){
     const b = r.body || {};
-    $("alertTitle").textContent = r.status === 404 ? `Order ${current} was not found` : b.dependency ? `Checkout unavailable — ${b.dependency} is not responding` : `Checkout failed (HTTP ${r.status})`;
+    $("alertTitle").textContent = r.status === 0 ? "Connection to the gateway lost" : r.status === 404 ? `Order ${current} was not found` : b.dependency ? `Checkout unavailable — ${b.dependency} is not responding` : `Checkout failed (HTTP ${r.status})`;
     $("alertBody").textContent = `The ${b.service || "gateway"} service returned ${b.error || "an error"}${b.detail ? " (" + b.detail + ")" : ""}. Search Logs Insights for the request ID below to follow it through every service.`;
     $("alert").classList.add("show");
     $("stBadge").textContent = "Unknown"; $("stBadge").className = "badge bad";
@@ -476,8 +478,11 @@
     const btn = $("runBtn"); btn.disabled = true; btn.classList.add("busy"); $("runLabel").textContent = "Checking out…";
     let r;
     try {
-      if (!demo) r = await liveCheckout(current);
-    } catch (e) { demo = true; }
+      if (!demo) { r = await liveCheckout(current); liveSeen = true; }
+    } catch (e) {
+      if (liveSeen) r = {status: 0, rid: "—", ms: 0, body: {error: "connection_lost", detail: "no answer from the gateway: is kubectl port-forward still running?"}};
+      else demo = true;
+    }
     if (demo){ await new Promise(ok => setTimeout(ok, sim==="slow" ? 900 : 260)); r = demoCheckout(current); }
     $("demoPill").hidden = !demo; $("sim").classList.toggle("show", demo);
     $("rid").textContent = r.rid || "request id —";
@@ -502,7 +507,7 @@
     sim = sim === b.dataset.sim ? null : b.dataset.sim;
     document.querySelectorAll("[data-sim]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.sim === sim))); run(); });
 
-  $("lookup").addEventListener("submit", e => { e.preventDefault(); const v = $("orderInput").value.trim().toUpperCase();
+  $("lookup").addEventListener("submit", e => { e.preventDefault(); let v = $("orderInput").value.trim().toUpperCase(); if (/^\d+$/.test(v)) v = "ORD-" + v;
     if (!v) return; if (demo && !D.orders[v]) { $("orderTotal").textContent = "Demo data has ORD-1001 to ORD-1004 only"; return; }
     current = v; chips(); run(); });
 
