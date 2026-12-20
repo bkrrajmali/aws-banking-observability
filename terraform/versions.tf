@@ -34,4 +34,6 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_availability_zones" "available" {
   state = "available"
+  # Zones where EKS can't place its control plane (e.g. use1-az3 in us-east-1).
+  exclude_zone_ids = var.network.exclude_zone_ids
 }

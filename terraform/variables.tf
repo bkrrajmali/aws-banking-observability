@@ -35,6 +35,8 @@ variable "network" {
     az_count             = optional(number, 2)
     public_subnet_cidrs  = optional(list(string), ["10.42.0.0/24", "10.42.1.0/24"])
     private_subnet_cidrs = optional(list(string), ["10.42.16.0/20", "10.42.32.0/20"])
+    # AZ IDs to skip. Defaults are zones where EKS can't run its control plane.
+    exclude_zone_ids = optional(list(string), ["use1-az3", "usw1-az2", "cac1-az3"])
   })
   default = {}
 

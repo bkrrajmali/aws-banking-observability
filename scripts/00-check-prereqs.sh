@@ -21,7 +21,8 @@ if id=$(aws sts get-caller-identity --output json 2>/dev/null); then
 else
   fail "aws sts get-caller-identity failed (configure credentials)"
 fi
-region="${AWS_REGION:-ap-south-1}"
+region=$(sed -nE 's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"([a-z0-9-]+)".*/\1/p' "$TF_DIR/terraform.tfvars" | head -1)
+region="${region:-${AWS_REGION:-ap-south-1}}"
 aws ec2 describe-availability-zones --region "$region" --query 'length(AvailabilityZones)' --output text >/dev/null 2>&1 \
   && pass "region $region reachable" || fail "region $region not reachable"
 summary
