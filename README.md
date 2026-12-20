@@ -155,7 +155,7 @@ aws-banking-observability/
 ├── scripts/
 │   ├── lib.sh  00-check-prereqs.sh  01-deploy-infra.sh  02-build-and-push.sh
 │   ├── 03-deploy-k8s.sh  04-validate.sh  05-open-apps.sh  06-refresh-monolith.sh  99-teardown.sh
-│   ├── drills/drill-1-inventory-down.sh  drill-2-inventory-latency.sh  drill-3-ec2-postgres-stop.sh
+│   ├── drills/drill-1-inventory-down.sh  drill-2-inventory-latency.sh  drill-3-ec2-postgres-stop.sh  drill-4-atm-cash-out.sh
 │   └── local/local-e2e-test.sh        ← AWS-free end-to-end test (30 checks)
 └── local/docker-compose.yaml          ← laptop stack without AWS
 ```
@@ -303,6 +303,41 @@ The **Teller** panel posts a cash deposit or withdrawal. In one database transac
 - **Keeping your changes:** re-running the bootstrap Job or `06-refresh-monolith.sh` keeps your issued orders, reservations and changed balances, because the seeds use `ON CONFLICT DO NOTHING` for those rows.
 - **Following a transaction:** saved queries `banking-obs/eks/card-issuances` and `banking-obs/ec2/teller-transactions`. Application Signals shows `POST /checkout` and `POST /orders/{id}/issue` as their own operations.
 
+## 4.8 ATM cash: customers withdraw, ATMs run low, you refill
+
+The branch app on **http://localhost:8081** has an **ATM cash control room**. It runs a full cash-management loop:
+
+1. **Customers withdraw.** A background thread in the monolith acts as customers at the 20 ATMs (60 a minute by default). Railway, metro, airport and mall ATMs are 5 times busier. Each withdrawal:
+   - takes real notes from the cassettes, ₹500s first, then ₹200s, then ₹100s;
+   - debits a real branch account;
+   - writes an `ATM_WITHDRAWAL` transaction and an entry in `branch.atm_events`.
+2. **ATMs run low.** A cassette below **20 %** makes the ATM **Low**. Less than ₹2,000 in total makes it **Out of cash**. An ATM that can't pay declines the withdrawal (`cannot_dispense`); so does an account that can't pay (`insufficient_funds`, `account_not_active`).
+3. **Alerts.** Every minute `branch-healthcheck.timer` publishes `MinCassetteFillPct`, `AtmsLow`, `AtmsOutOfCash`, `AtmCashTotalInr`, `AtmWithdrawals`, `AtmDeclines` and `AtmRefills` (dimension `Component=atm`). Three alarms email you through `banking-obs-ec2-alarms`:
+   - `ec2-atm-cash-low`
+   - `ec2-atm-out-of-cash`
+   - `ec2-atm-declines-high`
+4. **Refill.** Use **Refill** on one ATM or **Refill all low ATMs**. The cassettes go back to 2,500 notes, a `REFILL` event is logged and, a couple of minutes later, the **OK** email arrives. Switch the cash van to **Auto refill when empty** and empty ATMs refill themselves.
+
+| Control | What it does |
+|---|---|
+| Customers: Withdrawing / Paused | turns the simulated customers on or off |
+| Quiet / Normal / Busy / Rush hour | 30 / 60 / 180 / 480 withdrawals a minute (Rush hour empties a busy ATM in a few minutes) |
+| Cash van | Manual (you refill) or Auto refill when empty |
+
+**API:**
+- `GET /api/atms`
+- `POST /api/atm/withdraw {"atm_id", "amount_inr", "account_no"?}`
+- `POST /api/atm/refill {"atm_id"}` or `{"all_low": true}`
+- `POST /api/atm/settings {"traffic_enabled", "per_minute", "auto_refill"}`
+
+Settings are stored in `branch.settings`, so they survive restarts. Set `ATM_TRAFFIC=off` in the service environment to disable the thread completely.
+
+**Where to see it in CloudWatch:**
+- dashboard `banking-obs-ec2`, row *ATMs*;
+- saved queries `banking-obs/ec2/atm-activity` and `banking-obs/ec2/atm-declines-by-atm`.
+
+**Drill 4** (`make drill4 STEP=start|verify|recover`) switches on rush hour, empties ATM-AW-12, waits for both alarms, then refills and waits for OK.
+
 ## 5. Why an end-to-end check *and* `/healthz`?
 
 `/healthz` on every service answers "is this process alive and serving HTTP?" It deliberately **never touches the database or other services**:
@@ -337,6 +372,9 @@ All alarms send **ALARM and OK** (recovery) notifications to **their scope's** S
 | `ec2-pg-long-query` | `LongestActiveQuerySeconds` | > 30 s, 3 of 5 min | notBreaching | |
 | `ec2-pg-cache-hit` | `CacheHitRatio` | < 90%, 3 of 5 min | notBreaching | |
 | `ec2-pg-deadlocks` | `DeadlocksPerMinute` | > 0, 3 of 5 min | notBreaching | |
+| `ec2-atm-cash-low` | `MinCassetteFillPct` (Component=atm) | < 20% (`atm_low_fill_pct`) for 2 of 2 min | notBreaching | 4 |
+| `ec2-atm-out-of-cash` | `AtmsOutOfCash` | ≥ 1 for 2 of 2 min | notBreaching | 4 |
+| `ec2-atm-declines-high` | `AtmDeclines` | > 5 a minute (`atm_declines_per_min`) for 2 of 3 min | notBreaching | 4 |
 | `rds-cpu` | `CPUUtilization` | > 80% for 3 of 5 min | notBreaching | |
 | `rds-connections` | `DatabaseConnections` | > 100 for 3 of 5 min | notBreaching | |
 | `rds-storage` | `FreeStorageSpace` | < 2 GiB | notBreaching | |

@@ -17,6 +17,7 @@ sleep 2
 echo accounts=\$(sudo -u branchapp psql -tA -d branchbank -c 'select count(*) from branch.accounts')
 echo transactions=\$(sudo -u branchapp psql -tA -d branchbank -c 'select count(*) from branch.transactions')
 echo atms=\$(sudo -u branchapp psql -tA -d branchbank -c 'select count(distinct atm_id) from branch.atm_cassettes')
+echo atm_status=\$(curl -s localhost:8080/api/atms | jq -c '{counts, settings}')
 echo stock=\$(curl -s -o /dev/null -w %{http_code} localhost:8080/stock)")
 echo "$out"
 [[ "$out" == *"stock=200"* ]] && info "Monolith refreshed. Open it with: scripts/05-open-apps.sh ec2" || die "refresh did not finish cleanly (see output above)"

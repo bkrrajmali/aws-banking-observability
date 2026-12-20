@@ -36,13 +36,14 @@
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
   .panel h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin:0 0 14px;font-weight:600;display:flex;justify-content:space-between}
   .atm{margin-bottom:16px} .atm:last-child{margin-bottom:0}
-  .atmhead,.atmrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 120px;gap:12px;align-items:center;font-size:12.5px;padding:7px 0;border-top:1px solid var(--line)}
+  .atmhead,.atmrow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 92px 64px;gap:12px;align-items:center;font-size:12.5px;padding:7px 0;border-top:1px solid var(--line)}
   .atmhead{border-top:0;color:var(--ink-3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding-top:0}
   .atmrow .loc{color:var(--ink-3)}
   .minis{display:flex;gap:6px}
   .mini{flex:1;height:8px;background:#0C1626;border:1px solid #1C2A42;border-radius:5px;overflow:hidden}
   .mini i{display:block;height:100%;background:linear-gradient(90deg,var(--teal),#7FD8CB)} .mini i.low{background:linear-gradient(90deg,var(--warn),#F3D08A)}
-  #atms{max-height:520px;overflow:auto}
+  #atms{max-height:640px;overflow:auto}
+  .atmstats .dbs .k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .atm .hd{display:flex;justify-content:space-between;margin-bottom:8px;font-weight:600}
   .bar{display:grid;grid-template-columns:52px 1fr 110px;gap:10px;align-items:center;font-size:12px;margin:6px 0}
   .track{height:10px;background:#0C1626;border-radius:6px;overflow:hidden;border:1px solid #1C2A42}
@@ -81,6 +82,34 @@
   .tmsg.bad{background:#2A1A1C;border:1px solid #6A2E25;color:#F7B9AD}
   .blur{filter:blur(2px);opacity:.45;transition:.3s}
   @media(max-width:700px){.sub,.pill.env{display:none} .wrap{padding:16px 16px 40px} h1{font-size:28px} .bar{grid-template-columns:44px 1fr 96px} td:nth-child(3),th:nth-child(3){display:none}}
+  .ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 14px}
+  .ctl .grp{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .ctl .grp button{background:transparent;border:0;border-right:1px solid var(--line);color:var(--ink-2);font:600 12px var(--sans);padding:7px 11px;cursor:pointer}
+  .ctl .grp button:last-child{border-right:0}
+  .ctl .grp button[aria-pressed=true]{background:var(--panel-2);color:var(--ink)}
+  .ctl .lbl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+  .btn{font:600 12px var(--sans);padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink-2);cursor:pointer}
+  .btn.go{border-color:#5A4A2A;color:var(--brass)} .btn.go:hover{background:var(--brass);color:#1A1408}
+  .btn.on{background:rgba(67,192,138,.12);border-color:#245443;color:var(--ok)}
+  .btn:disabled{opacity:.45;cursor:default}
+  .alert{display:none;padding:12px 14px;border-radius:12px;margin-bottom:12px;font-size:13px;align-items:center;gap:12px}
+  .alert.show{display:flex} .alert .grow{flex:1}
+  .alert.warn{background:rgba(232,178,76,.08);border:1px solid #5A4A2A;color:#F3D08A}
+  .alert.bad{background:#2A1A1C;border:1px solid #6A2E25;color:#F7B9AD}
+  .alert code{font-family:var(--mono);font-size:12px}
+  .atmstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}
+  @media(max-width:900px){.atmstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .atmrow.empty{background:linear-gradient(90deg,rgba(240,113,91,.07),transparent 70%)}
+  .atmrow.flash{animation:fl 1s ease}
+  @keyframes fl{0%{background:rgba(212,175,106,.18)}100%{background:transparent}}
+  .atmgrid{display:grid;grid-template-columns:3fr 2fr;gap:14px;margin-bottom:14px}
+  @media(max-width:900px){.atmgrid{grid-template-columns:1fr}}
+  .feed{font-family:var(--mono);font-size:12px;max-height:600px;overflow:auto;display:grid;gap:2px}
+  .feed div{display:grid;grid-template-columns:62px 82px 1fr auto;gap:8px;padding:5px 0;border-top:1px solid var(--line);color:var(--ink-2)}
+  .feed .d{color:var(--bad)} .feed .r{color:var(--ok)}
+  .feed .amt{text-align:right}
+  .refill{font:600 11px var(--sans);padding:3px 9px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink-3);cursor:pointer}
+  .refill.need{border-color:#5A4A2A;color:var(--brass)} .refill.need:hover{background:var(--brass);color:#1A1408}
   footer{text-align:center;color:var(--ink-3);font-size:12px;margin-top:26px}
 </style>
 </head>
@@ -96,7 +125,7 @@
   </div>
 
   <h1>Cash &amp; card readiness</h1>
-  <p class="lead">Live view of ATM cassettes, card stock and branch accounts, served by a single process with its own self-managed database.</p>
+  <p class="lead">Customers draw cash from 20 ATMs, cassettes run low, CloudWatch alarms email you, and you refill them. One process, its own self-managed database.</p>
   <div class="scopes"><span class="pill">Monitoring scope: EC2 app + IaaS PostgreSQL</span><span class="pill">Dashboard banking-obs-ec2</span><span class="pill">SNS banking-obs-ec2-alarms</span></div>
 
   <div class="tiles">
@@ -119,13 +148,34 @@
     <p style="margin:12px 0 0;font-size:12px;color:var(--ink-3)">The systemd timer publishes these every minute to CloudWatch (Component=postgresql). Alarms: connections &gt; 80%, query &gt; 30 s, cache hit &lt; 90%, any deadlock.</p>
   </div>
 
-  <div class="grid">
-    <div class="panel" id="atmPanel"><h2><span>ATM cassettes</span><span id="dbms"></span></h2><div id="atms"></div></div>
-    <div style="display:grid;gap:14px">
+  <div class="atmgrid">
+    <div class="panel" id="atmPanel"><h2><span>ATM cash control room · /api/atms</span><span id="dbms"></span></h2>
+      <div class="ctl">
+        <span class="lbl">Customers</span>
+        <button class="btn" id="trafficBtn" type="button">…</button>
+        <span class="grp" id="speed"><button type="button" data-pm="30">Quiet</button><button type="button" data-pm="60">Normal</button><button type="button" data-pm="180">Busy</button><button type="button" data-pm="480">Rush hour</button></span>
+        <span class="lbl">Cash van</span>
+        <button class="btn" id="vanBtn" type="button">…</button>
+        <span class="sp"></span>
+        <button class="btn go" id="refillAll" type="button">Refill all low ATMs</button>
+      </div>
+      <div class="alert" id="atmAlert"><span class="grow" id="atmAlertText"></span></div>
+      <div class="atmstats">
+        <div class="dbs"><div class="k">OK</div><div class="v" id="aOk">—</div></div>
+        <div class="dbs" id="aLowBox"><div class="k">Low (&lt; <span id="lowPct">20</span>%)</div><div class="v" id="aLow">—</div></div>
+        <div class="dbs" id="aEmptyBox"><div class="k">Out of cash</div><div class="v" id="aEmpty">—</div></div>
+        <div class="dbs"><div class="k">Paid out · 1 h</div><div class="v" id="aWd">—</div></div>
+        <div class="dbs" id="aDecBox"><div class="k">Declined · 1 h</div><div class="v" id="aDec">—</div></div>
+      </div>
+      <div id="atms"></div>
+    </div>
+    <div class="panel" id="feedPanel"><h2><span>ATM activity</span><span id="feedSub">live</span></h2><div class="feed" id="feed"></div></div>
+  </div>
+
+  <div class="grid" style="grid-template-columns:1fr 1fr">
       <div class="panel" id="cardPanel"><h2>Card stock</h2><table><thead><tr><th>Card</th><th style="text-align:right">On hand</th><th></th></tr></thead><tbody id="cards"></tbody></table></div>
       <div class="panel"><h2>Health events</h2><div class="events" id="events"></div>
         <div class="sim" id="sim"><button type="button" id="simBtn" aria-pressed="false">Drill 3 · Stop local PostgreSQL</button></div></div>
-    </div>
   </div>
   <div class="panel" style="margin-top:14px" id="tellerPanel"><h2><span>Teller · post a transaction</span><span>updates the balance in local PostgreSQL</span></h2>
     <form class="teller" id="teller">
@@ -154,7 +204,7 @@
     branch:{branch_code:"KSTL0001042",name:"Andheri West Branch",city:"Mumbai",ifsc:"KSTL0001042"},
     atm:(() => { const locs=["Metro station","Mall food court","Railway station","Hospital lobby","College campus","Bus depot","Tech park","Airport arrivals","Market road","Petrol pump"];
       const rows=[["ATM-AW-01","Lobby",500,1850],["ATM-AW-01","Lobby",200,1420],["ATM-AW-01","Lobby",100,640],["ATM-AW-02","Drive-through",500,920],["ATM-AW-02","Drive-through",200,2210],["ATM-AW-02","Drive-through",100,300]];
-      for (let a=3;a<=20;a++) for (const d of [500,200,100]) rows.push([`ATM-AW-${String(a).padStart(2,"0")}`, `${locs[a%10]} ${a}`, d, ((a*7+d/100*13)*97)%2300+120]);
+      for (let a=3;a<=20;a++) for (const d of [500,200,100]) rows.push([`ATM-AW-${String(a).padStart(2,"0")}`, `${locs[a%10]} ${a}`, d, 1000+((a*7+d/100*13)*97)%1400]);
       return rows; })(),
     cards:[["Corporate · Travel",18,25],["Credit · Everyday Cashback",260,80],["Credit · Fuel Saver",44,50],["Credit · Platinum Rewards",140,50],["Debit · Classic",420,100],["Debit · Platinum",85,100],["Debit · Student Starter",510,120],["Prepaid · Forex",36,40]],
     accts:[["CA-1042-000027","Shreeji Traders LLP","Current Account Pro","2479900.00","ACTIVE"],["FD-1042-000391","Rohan D'Souza","Fixed Deposit 1Y @ 7.1%","500000.00","ACTIVE"],["SB-1042-000118","Meera Kulkarni","Savings Max","184250.75","ACTIVE"],["SB-1042-000406","Ishaan Verma","Savings Zero Balance","8420.10","KYC_REVIEW"]]
@@ -163,7 +213,8 @@
   function demoGet(path){
     if (path === "/healthz") return fake(200,{status:"ok",pid:4211,uptime_s:Math.round((Date.now()-started)/1000)+86400});
     if (pgDown) return fake(503,{status:"unavailable",error:"database_unreachable",detail:"connection to server on socket \"/run/postgresql/.s.PGSQL.5432\" failed"});
-    if (path === "/stock"){ const a = DEMO.atm.map(([atm_id,location,denomination,notes_loaded]) => ({atm_id,location,denomination,notes_loaded,notes_capacity:2500,fill_pct:Math.round(notes_loaded/25*10)/10,value_inr:denomination*notes_loaded}));
+    if (path === "/api/atms") return fake(200, demoAtmOverview());
+    if (path === "/stock"){ const a = demoCassRows().map(([atm_id,location,denomination,notes_loaded]) => ({atm_id,location,denomination,notes_loaded,notes_capacity:2500,fill_pct:Math.round(notes_loaded/25*10)/10,value_inr:denomination*notes_loaded}));
       return fake(200,{status:"ok",branch:DEMO.branch,atm_cassettes:a,card_stock:DEMO.cards.map(([card_type,units_on_hand,reorder_level])=>({card_type,units_on_hand,reorder_level,reorder:units_on_hand<=reorder_level})),cash_total_inr:a.reduce((s,c)=>s+c.value_inr,0),db_latency_ms:Math.round((1+Math.random()*3)*10)/10}); }
     if (path === "/api/dbstats") return fake(200,{status:"ok",version:"16.8",connections:3+Math.round(Math.random()*4),max_connections:100,connections_used_pct:0,longest_query_s:Math.round(Math.random()*4)/10,cache_hit_pct:99.2+Math.round(Math.random()*7)/10,deadlocks_total:0,db_size_bytes:8123456+Math.round(Math.random()*20000),uptime_s:Math.round((Date.now()-started)/1000)+259200});
     const t0 = Date.now();
@@ -187,7 +238,7 @@
     $("tDb").className = "tile " + (dbOk ? "ok":"bad"); $("vDb").textContent = dbOk ? "Ready" : "Unavailable";
     $("sDb").textContent = dbOk ? `HTTP 200 · query ${s.body.db_latency_ms} ms` : `HTTP ${s.status} · ${s.body.error||"error"}`;
     $("down").classList.toggle("show", procOk && !dbOk);
-    ["atmPanel","cardPanel","acctPanel","dbPanel","txnPanel","tellerPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
+    ["atmPanel","feedPanel","cardPanel","acctPanel","dbPanel","txnPanel","tellerPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
     if (d.status === 200) renderDb(d.body);
     $("dot").className = "dot " + (procOk && dbOk ? "ok":"bad"); $("overall").textContent = procOk && dbOk ? "Branch healthy" : (procOk ? "Degraded · database down" : "Branch offline");
     if (last.proc !== procOk) event(`/healthz → ${h.status}`, !procOk);
@@ -198,13 +249,7 @@
     if (b.branch) $("branchName").textContent = `${b.branch.name} · IFSC ${b.branch.ifsc}`;
     $("vCash").textContent = inr(b.cash_total_inr); $("dbms").textContent = `${b.db_latency_ms} ms`;
     const reorder = b.card_stock.filter(c => c.reorder).length; $("vReorder").textContent = reorder;
-    const byAtm = {}; b.atm_cassettes.forEach(c => (byAtm[c.atm_id] ||= {loc:c.location, rows:[]}).rows.push(c));
-    const atmIds = Object.keys(byAtm);
-    $("sCash").textContent = `${atmIds.length} machines`;
-    const mini = r => `<span class="mini" title="₹${r.denomination}: ${r.notes_loaded.toLocaleString("en-IN")} notes (${r.fill_pct}%)"><i class="${r.fill_pct<30?"low":""}" style="width:${r.fill_pct}%"></i></span>`;
-    $("atms").innerHTML = `<div class="atmhead"><span>ATM</span><span>₹500 · ₹200 · ₹100</span><span class="num">Cash</span></div>` +
-      atmIds.map(id => { const {loc, rows} = byAtm[id]; const low = rows.some(r => r.fill_pct < 30);
-        return `<div class="atmrow"><span><b>${id}</b> <span class="loc">${loc}</span>${low?' <span class="tag warn">refill</span>':''}</span><span class="minis">${rows.map(mini).join("")}</span><span class="num">${inr(rows.reduce((t,r)=>t+r.value_inr,0))}</span></div>`; }).join("");
+    $("sCash").textContent = `${new Set(b.atm_cassettes.map(c => c.atm_id)).size} machines`;
     $("cards").innerHTML = b.card_stock.map(c => `<tr><td>${c.card_type}</td><td class="r">${c.units_on_hand}</td><td class="r"><span class="tag ${c.reorder?"warn":"ok"}">${c.reorder?"Reorder":"OK"}</span></td></tr>`).join("");
     if (a.status === 200) {
       $("acctTotal").textContent = `${(a.body.account_count||0).toLocaleString("en-IN")} accounts · deposits ${inr(a.body.deposits_inr||0)}`;
@@ -256,7 +301,107 @@
     tick();
   });
   $("simBtn").addEventListener("click", () => { pgDown = !pgDown; $("simBtn").setAttribute("aria-pressed", String(pgDown)); $("simBtn").textContent = pgDown ? "Drill 3 · Start PostgreSQL again" : "Drill 3 · Stop local PostgreSQL"; event(pgDown ? "systemctl stop postgresql (simulated)" : "systemctl start postgresql (simulated)", pgDown); tick(); });
+
+  // ======================= ATM cash control room =======================
+  const HOT = ["Railway","Metro","Airport","Mall"], AMTS = [1000,2000,2500,3000,5000,10000,20000], AW = [16,22,10,14,20,13,5];
+  const D = {settings:{traffic_enabled:true, per_minute:60, auto_refill:false}, events:[], id:1, cass:null, credit:0};
+  const wpick = (items, w) => { let r = Math.random() * w.reduce((a,b)=>a+b,0); for (let i=0;i<items.length;i++){ r -= w[i]; if (r < 0) return items[i]; } return items[items.length-1]; };
+  function demoCass(){ if (!D.cass){ D.cass = {}; DEMO.atm.forEach(([id,loc,den,n]) => { (D.cass[id] ||= {loc, c:{}}).c[den] = n; }); } return D.cass; }
+  function demoCassRows(){ const c = demoCass(), out = []; for (const id in c) for (const d of [500,200,100]) out.push([id, c[id].loc, d, c[id].c[d]]); return out; }
+  function demoEvent(atm_id, event_type, amount, extra){ D.events.unshift({event_id:D.id++, atm_id, event_type, amount_inr:String(amount), created_at:new Date().toISOString(), ...extra}); D.events.length = Math.min(D.events.length, 400); }
+  function demoAtmOverview(){
+    const c = demoCass(), atms = [];
+    for (const id in c){ const cs = [500,200,100].map(d => ({denomination:d, notes:c[id].c[d], capacity:2500, fill_pct:Math.round(c[id].c[d]/25*10)/10}));
+      const cash = cs.reduce((t,x)=>t+x.denomination*x.notes,0), mn = Math.min(...cs.map(x=>x.fill_pct));
+      atms.push({atm_id:id, location:c[id].loc, cassettes:cs, cash_inr:cash, min_fill_pct:mn, status: cash < 2000 ? "EMPTY" : mn < 20 ? "LOW" : "OK"}); }
+    const hr = D.events.filter(e => Date.now() - new Date(e.created_at) < 3600e3);
+    return {status:"ok", low_threshold_pct:20, settings:{...D.settings}, atms, counts:{OK:atms.filter(a=>a.status==="OK").length, LOW:atms.filter(a=>a.status==="LOW").length, EMPTY:atms.filter(a=>a.status==="EMPTY").length},
+      cash_total_inr:atms.reduce((t,a)=>t+a.cash_inr,0), last_hour:{withdrawals:hr.filter(e=>e.event_type==="WITHDRAWAL").length, declines:hr.filter(e=>e.event_type==="DECLINED").length, refills:hr.filter(e=>e.event_type==="REFILL").length},
+      events:D.events.slice(0,15)};
+  }
+  function demoWithdraw(atm_id, amount, account_no, source){
+    const a = demoCass()[atm_id]; if (!a) return {status:404, body:{error:"atm_not_found"}};
+    let rem = amount; const plan = {};
+    for (const d of [500,200,100]){ const take = Math.min(a.c[d], Math.floor(rem/d)); if (take){ plan[d] = take; rem -= take*d; } }
+    const acct = account_no || `SB-1042-000${String(100+Math.floor(Math.random()*240)).padStart(3,"0")}`;
+    const reason = rem ? "cannot_dispense" : (Math.random() < 0.03 ? "insufficient_funds" : null);
+    if (reason){ demoEvent(atm_id, "DECLINED", amount, {account_no:acct, reason, source}); return {status:422, body:{result:"DECLINED", atm_id, amount_inr:amount, reason}}; }
+    for (const d in plan) a.c[d] -= plan[d];
+    demoEvent(atm_id, "WITHDRAWAL", amount, {account_no:acct, notes:plan, source});
+    return {status:201, body:{result:"DISPENSED", atm_id, amount_inr:amount, notes:plan, account_no:acct}};
+  }
+  function demoRefill(req){
+    const c = demoCass(), ov = demoAtmOverview(), out = [];
+    const ids = req.all_low ? ov.atms.filter(a => a.status !== "OK").map(a => a.atm_id) : [req.atm_id];
+    for (const id of ids){ if (!c[id]) return {status:404, body:{error:"atm_not_found"}};
+      const added = {}; let v = 0; for (const d of [500,200,100]){ added[d] = 2500 - c[id].c[d]; v += added[d]*d; c[id].c[d] = 2500; }
+      demoEvent(id, "REFILL", v, {notes:added, source:req.source || "operator"}); out.push({atm_id:id, cash_loaded_inr:v, notes_added:added}); }
+    return {status:201, body:{refilled:out}};
+  }
+  setInterval(() => {  // demo customers, like the server's background thread
+    if (!demo || pgDown) return;
+    if (D.settings.auto_refill) demoAtmOverview().atms.filter(a => a.status === "EMPTY").forEach(a => demoRefill({atm_id:a.atm_id, source:"cash-van"}));
+    if (!D.settings.traffic_enabled) return;
+    D.credit += D.settings.per_minute / 60 / 4;
+    const ids = Object.keys(demoCass()), w = ids.map(id => HOT.some(h => demoCass()[id].loc.includes(h)) ? 5 : 1);
+    while (D.credit >= 1){ D.credit -= 1; demoWithdraw(wpick(ids, w), wpick(AMTS, AW), null, "simulated"); }
+  }, 250);
+
+  async function post(path, body){
+    if (!demo){ try { const r = await fetch(path.slice(1), {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+      return {status:r.status, body: await r.json().catch(()=>({}))}; } catch(e){ demo = true; } }
+    if (pgDown) return {status:503, body:{error:"database_unreachable"}};
+    if (path === "/api/atm/refill") return demoRefill(body);
+    if (path === "/api/atm/withdraw") return demoWithdraw(body.atm_id, Number(body.amount_inr), body.account_no, "customer");
+    if (path === "/api/atm/settings"){ if ("traffic_enabled" in body) D.settings.traffic_enabled = !!body.traffic_enabled; if ("auto_refill" in body) D.settings.auto_refill = !!body.auto_refill; if ("per_minute" in body) D.settings.per_minute = Number(body.per_minute); return {status:200, body:{settings:{...D.settings}}}; }
+    return {status:404, body:{error:"not_found"}};
+  }
+
+  const fresh = new Map(); let atmState = null;
+  const shortTime = t => new Date(t).toLocaleTimeString("en-IN",{hour12:false});
+  const reasonText = {cannot_dispense:"out of notes", insufficient_funds:"no funds", account_not_active:"acct not active", no_eligible_account:"no account", account_not_found:"unknown acct"};
+  function renderAtms(x){
+    atmState = x; const st = x.settings;
+    $("trafficBtn").textContent = st.traffic_enabled ? "Withdrawing ●" : "Paused"; $("trafficBtn").className = "btn" + (st.traffic_enabled ? " on" : "");
+    const pms = [30,60,180,480], near = pms.reduce((a,b) => Math.abs(b-st.per_minute) < Math.abs(a-st.per_minute) ? b : a);
+    document.querySelectorAll("#speed button").forEach(bt => bt.setAttribute("aria-pressed", String(Number(bt.dataset.pm) === near)));
+    $("vanBtn").textContent = st.auto_refill ? "Auto refill when empty" : "Manual (you refill)"; $("vanBtn").className = "btn" + (st.auto_refill ? " on" : "");
+    $("lowPct").textContent = x.low_threshold_pct;
+    $("aOk").textContent = x.counts.OK; $("aLow").textContent = x.counts.LOW; $("aEmpty").textContent = x.counts.EMPTY;
+    $("aWd").textContent = x.last_hour.withdrawals.toLocaleString("en-IN"); $("aDec").textContent = x.last_hour.declines.toLocaleString("en-IN");
+    $("aLowBox").classList.toggle("warn", x.counts.LOW > 0); $("aEmptyBox").classList.toggle("warn", x.counts.EMPTY > 0); $("aDecBox").classList.toggle("warn", x.last_hour.declines > 0);
+    const empty = x.atms.filter(a => a.status === "EMPTY"), low = x.atms.filter(a => a.status === "LOW");
+    const al = $("atmAlert");
+    if (empty.length){ al.className = "alert show bad"; $("atmAlertText").innerHTML = `<b>${empty.length} ATM${empty.length>1?"s":""} out of cash</b> (${empty.map(a=>a.atm_id).join(", ")}). Customers are being declined. Alarm <code>banking-obs-ec2-atm-out-of-cash</code> emails you after 2 minutes.`; }
+    else if (low.length){ al.className = "alert show warn"; $("atmAlertText").innerHTML = `<b>${low.length} ATM${low.length>1?"s":""} low on cash</b> (${low.map(a=>a.atm_id).join(", ")}). Alarm <code>banking-obs-ec2-atm-cash-low</code> emails you after 2 minutes below ${x.low_threshold_pct}%.`; }
+    else { al.className = "alert"; }
+    $("refillAll").disabled = !(empty.length + low.length);
+    const mini = c => `<span class="mini" title="₹${c.denomination}: ${c.notes.toLocaleString("en-IN")} of ${c.capacity.toLocaleString("en-IN")} notes (${c.fill_pct}%)"><i class="${c.fill_pct < x.low_threshold_pct ? "low" : ""}" style="width:${c.fill_pct}%"></i></span>`;
+    const tag = {OK:'<span class="tag ok">OK</span>', LOW:'<span class="tag warn">Low</span>', EMPTY:'<span class="tag bad">Out of cash</span>'};
+    $("atms").innerHTML = `<div class="atmhead"><span>ATM</span><span>₹500 · ₹200 · ₹100</span><span class="num">Cash</span><span></span></div>` +
+      x.atms.map(a => `<div class="atmrow ${a.status==="EMPTY"?"empty":""} ${fresh.has(a.atm_id) && Date.now()-fresh.get(a.atm_id) < 1500 ? "flash":""}"><span><b>${a.atm_id}</b> <span class="loc">${a.location}</span> ${tag[a.status]}</span><span class="minis">${a.cassettes.map(mini).join("")}</span><span class="num">${inr(a.cash_inr)}</span><span style="text-align:right"><button class="refill ${a.status!=="OK"?"need":""}" data-atm="${a.atm_id}" ${a.min_fill_pct >= 100 ? "disabled" : ""}>Refill</button></span></div>`).join("");
+    $("feedSub").textContent = `${x.last_hour.refills} refills · 1 h`;
+    $("feed").innerHTML = x.events.map(e => {
+      const kind = e.event_type === "DECLINED" ? "d" : e.event_type === "REFILL" ? "r" : "";
+      const what = e.event_type === "WITHDRAWAL" ? `withdrawal · ${e.account_no||""}` : e.event_type === "DECLINED" ? `declined · ${reasonText[e.reason]||e.reason}` : `refilled · ${e.source}`;
+      return `<div class="${kind}"><span>${shortTime(e.created_at)}</span><span>${e.atm_id.replace("ATM-","")}</span><span>${what}</span><span class="amt">${e.event_type==="REFILL"?"+":""}${inr(e.amount_inr)}</span></div>`; }).join("") || '<div><span></span><span></span><span>No ATM activity yet.</span><span></span></div>';
+  }
+  async function atmTick(){ const r = await get("/api/atms"); if (r.status === 200) renderAtms(r.body); }
+  async function doRefill(body, label){
+    const r = await post("/api/atm/refill", body);
+    if (r.status === 201){ const n = r.body.refilled.length; r.body.refilled.forEach(x => fresh.set(x.atm_id, Date.now()));
+      event(n ? `${label}: ${r.body.refilled.map(x => `${x.atm_id} +${inr(x.cash_loaded_inr)}`).join(", ")}` : `${label}: nothing to refill`); }
+    else event(`refill failed: ${r.body.error || r.status}`, true);
+    atmTick(); tick();
+  }
+  $("atms").addEventListener("click", e => { const b = e.target.closest("button[data-atm]"); if (b){ b.disabled = true; doRefill({atm_id:b.dataset.atm}, "refill"); } });
+  $("refillAll").addEventListener("click", () => doRefill({all_low:true}, "refill all low"));
+  async function setting(body){ const r = await post("/api/atm/settings", body); if (r.status === 200) event(`atm settings: ${Object.entries(body).map(([k,v])=>`${k}=${v}`).join(" ")}`); else event(`settings failed: ${r.body.error||r.status}`, true); atmTick(); }
+  $("trafficBtn").addEventListener("click", () => atmState && setting({traffic_enabled: !atmState.settings.traffic_enabled}));
+  $("vanBtn").addEventListener("click", () => atmState && setting({auto_refill: !atmState.settings.auto_refill}));
+  document.querySelectorAll("#speed button").forEach(bt => bt.addEventListener("click", () => setting({per_minute: Number(bt.dataset.pm), traffic_enabled: true})));
   tick(); setInterval(tick, 5000);
+  atmTick(); setInterval(atmTick, 2000);
 })();
 </script>
 </body>

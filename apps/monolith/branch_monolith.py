@@ -5,6 +5,10 @@ GET /          branch operations web app
 GET /healthz   process health only (never touches PostgreSQL)
 GET /stock     DB-backed: ATM cash cassettes + card stock for the branch -> 200 or 503
 GET /api/summary  DB-backed: branch accounts snapshot for the UI
+GET  /api/atms           all ATMs with cash, status, simulation settings, recent activity
+POST /api/atm/withdraw   {"atm_id", "amount_inr", "account_no"?}: dispense notes, debit the account
+POST /api/atm/refill     {"atm_id"} or {"all_low": true}: fill cassettes to capacity
+POST /api/atm/settings   {"traffic_enabled", "per_minute", "auto_refill"}: control simulated customers
 POST /api/transactions  teller deposit / withdrawal: {"account_no", "txn_type": "CASH_DEPOSIT"|"CASH_WITHDRAWAL", "amount_inr"}
 GET /api/dbstats  self-managed PostgreSQL internals (connections, longest query, cache hit, size, uptime)
 
@@ -16,7 +20,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -165,6 +171,172 @@ def post_transaction(req: dict) -> dict:
         conn.close()
 
 
+# =============================== ATMs ======================================
+ATM_LOW_PCT = float(os.environ.get("ATM_LOW_PCT", "20"))  # a cassette below this % = LOW
+ATM_EMPTY_INR = 2000                                       # less cash than this = EMPTY
+HOT_WORDS = ("Railway", "Metro", "Airport", "Mall")        # busy locations drain faster
+AMOUNTS = [1000, 2000, 2500, 3000, 5000, 10000, 20000]
+AMOUNT_WEIGHTS = [16, 22, 10, 14, 20, 13, 5]
+
+
+def atm_overview():
+    rows = query("SELECT atm_id, location, denomination, notes_loaded, notes_capacity FROM branch.atm_cassettes ORDER BY atm_id, denomination DESC")
+    atms = {}
+    for r in rows:
+        a = atms.setdefault(r["atm_id"], {"atm_id": r["atm_id"], "location": r["location"], "cassettes": [], "cash_inr": 0})
+        pct = round(100.0 * r["notes_loaded"] / r["notes_capacity"], 1)
+        a["cassettes"].append({"denomination": r["denomination"], "notes": r["notes_loaded"], "capacity": r["notes_capacity"], "fill_pct": pct})
+        a["cash_inr"] += r["denomination"] * r["notes_loaded"]
+    for a in atms.values():
+        low = min(c["fill_pct"] for c in a["cassettes"])
+        a["min_fill_pct"] = low
+        a["status"] = "EMPTY" if a["cash_inr"] < ATM_EMPTY_INR else "LOW" if low < ATM_LOW_PCT else "OK"
+    return list(atms.values())
+
+
+def get_settings() -> dict:
+    s = {r["key"]: r["value"] for r in query("SELECT key, value FROM branch.settings")}
+    return {"traffic_enabled": s.get("atm_traffic_enabled", "false") == "true",
+            "per_minute": int(s.get("atm_traffic_per_minute", "60")),
+            "auto_refill": s.get("atm_auto_refill", "false") == "true"}
+
+
+def set_settings(req: dict) -> dict:
+    updates = {}
+    if "traffic_enabled" in req:
+        updates["atm_traffic_enabled"] = "true" if req["traffic_enabled"] else "false"
+    if "auto_refill" in req:
+        updates["atm_auto_refill"] = "true" if req["auto_refill"] else "false"
+    if "per_minute" in req:
+        pm = int(req["per_minute"])
+        if not 1 <= pm <= 600:
+            raise TxnRejected(400, "per_minute_out_of_range", min=1, max=600)
+        updates["atm_traffic_per_minute"] = str(pm)
+    conn = db_connect()
+    try:
+        with conn, conn.cursor() as cur:
+            for k, v in updates.items():
+                cur.execute("INSERT INTO branch.settings VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (k, v))
+    finally:
+        conn.close()
+    return get_settings()
+
+
+def atm_withdraw(atm_id: str, amount: int, account_no: str | None = None, source: str = "customer") -> dict:
+    """Dispense largest notes first. Declines are recorded as events, not errors."""
+    if amount % 100 or not 100 <= amount <= 20000:
+        raise TxnRejected(400, "invalid_amount", rule="multiple of 100, 100 to 20000")
+    conn = db_connect()
+    try:
+        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("SELECT denomination, notes_loaded FROM branch.atm_cassettes WHERE atm_id = %s ORDER BY denomination DESC FOR UPDATE", (atm_id,))
+            cassettes = cur.fetchall()
+            if not cassettes:
+                raise TxnRejected(404, "atm_not_found", atm_id=atm_id)
+
+            def decline(reason, acct=None):
+                cur.execute("INSERT INTO branch.atm_events (atm_id, event_type, amount_inr, account_no, reason, source) "
+                            "VALUES (%s, 'DECLINED', %s, %s, %s, %s)", (atm_id, amount, acct, reason, source))
+                return {"result": "DECLINED", "atm_id": atm_id, "amount_inr": amount, "reason": reason, "account_no": acct}
+
+            plan, remaining = {}, amount
+            for c in cassettes:
+                take = min(c["notes_loaded"], remaining // c["denomination"])
+                if take:
+                    plan[c["denomination"]] = take
+                    remaining -= take * c["denomination"]
+            if remaining:
+                return decline("cannot_dispense")
+
+            if account_no:
+                cur.execute("SELECT account_no, holder, balance_inr, status FROM branch.accounts WHERE account_no = %s FOR UPDATE", (account_no,))
+            else:  # simulated customer: any active account that can afford it
+                cur.execute("SELECT account_no, holder, balance_inr, status FROM branch.accounts WHERE status = 'ACTIVE' AND balance_inr >= %s "
+                            "ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED", (amount,))
+            acct = cur.fetchone()
+            if not acct:
+                return decline("account_not_found" if account_no else "no_eligible_account", account_no)
+            if acct["status"] != "ACTIVE":
+                return decline("account_not_active", acct["account_no"])
+            if acct["balance_inr"] < amount:
+                return decline("insufficient_funds", acct["account_no"])
+
+            for denom, n in plan.items():
+                cur.execute("UPDATE branch.atm_cassettes SET notes_loaded = notes_loaded - %s WHERE atm_id = %s AND denomination = %s", (n, atm_id, denom))
+            cur.execute("UPDATE branch.accounts SET balance_inr = balance_inr - %s WHERE account_no = %s RETURNING balance_inr::text AS b", (amount, acct["account_no"]))
+            balance = cur.fetchone()["b"]
+            cur.execute("INSERT INTO branch.transactions (account_no, txn_type, amount_inr, channel, created_at, balance_after_inr, atm_id) "
+                        "VALUES (%s, 'ATM_WITHDRAWAL', %s, 'atm', now(), %s, %s) RETURNING txn_id", (acct["account_no"], amount, balance, atm_id))
+            txn_id = cur.fetchone()["txn_id"]
+            notes = {str(k): v for k, v in plan.items()}
+            cur.execute("INSERT INTO branch.atm_events (atm_id, event_type, amount_inr, notes, account_no, source) VALUES (%s, 'WITHDRAWAL', %s, %s, %s, %s)",
+                        (atm_id, amount, json.dumps(notes), acct["account_no"], source))
+        return {"result": "DISPENSED", "atm_id": atm_id, "amount_inr": amount, "notes": notes, "account_no": acct["account_no"],
+                "holder": acct["holder"], "balance_inr": balance, "txn_id": txn_id}
+    finally:
+        conn.close()
+
+
+def atm_refill(atm_id: str | None = None, all_low: bool = False, source: str = "operator") -> list:
+    """Fill cassettes to capacity. all_low=True refills every LOW or EMPTY ATM."""
+    conn = db_connect()
+    refilled = []
+    try:
+        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if all_low:
+                cur.execute("SELECT atm_id FROM branch.atm_cassettes GROUP BY atm_id "
+                            "HAVING min(100.0 * notes_loaded / notes_capacity) < %s OR sum(denomination * notes_loaded) < %s "
+                            "ORDER BY atm_id", (ATM_LOW_PCT, ATM_EMPTY_INR))
+                targets = [r["atm_id"] for r in cur.fetchall()]
+            else:
+                targets = [atm_id]
+            for t in targets:
+                cur.execute("SELECT denomination, notes_loaded, notes_capacity FROM branch.atm_cassettes WHERE atm_id = %s FOR UPDATE", (t,))
+                rows = cur.fetchall()
+                if not rows:
+                    raise TxnRejected(404, "atm_not_found", atm_id=t)
+                added = {str(r["denomination"]): r["notes_capacity"] - r["notes_loaded"] for r in rows}
+                value = sum(int(d) * n for d, n in added.items())
+                cur.execute("UPDATE branch.atm_cassettes SET notes_loaded = notes_capacity WHERE atm_id = %s", (t,))
+                cur.execute("INSERT INTO branch.atm_events (atm_id, event_type, amount_inr, notes, source) VALUES (%s, 'REFILL', %s, %s, %s)",
+                            (t, value, json.dumps(added), source))
+                refilled.append({"atm_id": t, "cash_loaded_inr": value, "notes_added": added})
+    finally:
+        conn.close()
+    for r in refilled:
+        log.info("atm refilled", extra={"fields": {"atm_id": r["atm_id"], "cash_loaded_inr": r["cash_loaded_inr"], "source": source}})
+    return refilled
+
+
+def atm_traffic_loop():
+    """Simulated customers. Settings are re-read every cycle, so the UI controls them live."""
+    rnd = random.Random()
+    last_error = 0.0
+    while True:
+        try:
+            s = get_settings()
+            if s["auto_refill"]:
+                for a in atm_overview():
+                    if a["status"] == "EMPTY":
+                        atm_refill(a["atm_id"], source="cash-van")
+            if not s["traffic_enabled"]:
+                time.sleep(5)
+                continue
+            atms = [(r["atm_id"], r["location"]) for r in query("SELECT DISTINCT atm_id, location FROM branch.atm_cassettes")]
+            weights = [5 if any(w in loc for w in HOT_WORDS) else 1 for _, loc in atms]
+            atm_id = rnd.choices([a for a, _ in atms], weights=weights)[0]
+            amount = rnd.choices(AMOUNTS, weights=AMOUNT_WEIGHTS)[0]
+            res = atm_withdraw(atm_id, amount, source="simulated")
+            lvl = logging.INFO if res["result"] == "DISPENSED" else logging.WARNING
+            log.log(lvl, "atm withdrawal", extra={"fields": {k: res.get(k) for k in ("atm_id", "amount_inr", "result", "reason", "account_no")} | {"source": "simulated"}})
+            time.sleep(60.0 / max(1, s["per_minute"]))
+        except Exception as exc:  # DB down (Drill 3) etc.: keep trying quietly
+            if time.time() - last_error > 60:
+                log.warning("atm traffic paused", extra={"fields": {"error": type(exc).__name__}})
+                last_error = time.time()
+            time.sleep(5)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "KestrelBranch/1.0"
 
@@ -187,26 +359,43 @@ class Handler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         path = self.path.split("?", 1)[0]
         error, detail = None, {}
-        if path != "/api/transactions":
+        routes = ("/api/transactions", "/api/atm/withdraw", "/api/atm/refill", "/api/atm/settings")
+        if path not in routes:
             status = self._send(404, {"error": "not_found"})
         else:
             try:
                 length = min(int(self.headers.get("Content-Length") or 0), 10000)
                 req = json.loads(self.rfile.read(length) or b"{}")
-                result = post_transaction(req)
-                detail = {k: result[k] for k in ("txn_id", "account_no", "txn_type", "amount_inr")}
-                status = self._send(201, {**result, "request_id": self.request_id})
+                if path == "/api/transactions":
+                    result = post_transaction(req)
+                    detail = {k: result[k] for k in ("txn_id", "account_no", "txn_type", "amount_inr")}
+                    status = self._send(201, {**result, "request_id": self.request_id})
+                elif path == "/api/atm/withdraw":
+                    result = atm_withdraw(str(req.get("atm_id", "")), int(req.get("amount_inr", 0)), req.get("account_no") or None, source="customer")
+                    detail = {k: result.get(k) for k in ("atm_id", "amount_inr", "result", "reason", "account_no")}
+                    error = result.get("reason")
+                    status = self._send(201 if result["result"] == "DISPENSED" else 422, {**result, "request_id": self.request_id})
+                elif path == "/api/atm/refill":
+                    result = atm_refill(req.get("atm_id"), all_low=bool(req.get("all_low")), source="operator")
+                    detail = {"refilled": [r["atm_id"] for r in result]}
+                    status = self._send(201, {"refilled": result, "request_id": self.request_id})
+                else:
+                    result = set_settings(req)
+                    detail = result
+                    status = self._send(200, {"settings": result, "request_id": self.request_id})
             except TxnRejected as rej:
                 error = rej.error
                 status = self._send(rej.status, {"status": "rejected", "error": rej.error, **rej.detail, "request_id": self.request_id})
-            except (ValueError, json.JSONDecodeError):
+            except (ValueError, TypeError, json.JSONDecodeError):
                 error = "invalid_json"
                 status = self._send(400, {"status": "rejected", "error": "invalid_json"})
             except psycopg2.Error as exc:
                 error = type(exc).__name__
                 status = self._send(503, {"status": "unavailable", "error": "database_unreachable", "request_id": self.request_id})
         level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
-        log.log(level, "teller transaction" if path == "/api/transactions" else "request completed", extra={"fields": {
+        message = {"/api/transactions": "teller transaction", "/api/atm/withdraw": "atm withdrawal", "/api/atm/refill": "atm refill",
+                   "/api/atm/settings": "atm settings changed"}.get(path, "request completed")
+        log.log(level, message, extra={"fields": {
             "request_id": self.request_id, "method": "POST", "path": path, "status": status, "error": error,
             "latency_ms": round((time.perf_counter() - started) * 1000, 1), **detail}})
 
@@ -240,6 +429,22 @@ class Handler(BaseHTTPRequestHandler):
                 except psycopg2.Error as exc:
                     error = type(exc).__name__
                     status = self._send(503, {"status": "unavailable", "error": "database_unreachable"})
+            elif path == "/api/atms":
+                try:
+                    atms = atm_overview()
+                    events = query("SELECT event_id, atm_id, event_type, amount_inr::text AS amount_inr, notes, account_no, reason, source, "
+                                   "created_at::text AS created_at FROM branch.atm_events ORDER BY event_id DESC LIMIT 15")
+                    hour = query("SELECT count(*) FILTER (WHERE event_type = 'WITHDRAWAL')::int AS withdrawals, "
+                                 "count(*) FILTER (WHERE event_type = 'DECLINED')::int AS declines, "
+                                 "count(*) FILTER (WHERE event_type = 'REFILL')::int AS refills, "
+                                 "coalesce(sum(amount_inr) FILTER (WHERE event_type = 'WITHDRAWAL'), 0)::text AS dispensed_inr "
+                                 "FROM branch.atm_events WHERE created_at > now() - interval '1 hour'")[0]
+                    status = self._send(200, {"status": "ok", "low_threshold_pct": ATM_LOW_PCT, "settings": get_settings(), "atms": atms,
+                                              "counts": {k: sum(1 for a in atms if a["status"] == k) for k in ("OK", "LOW", "EMPTY")},
+                                              "cash_total_inr": sum(a["cash_inr"] for a in atms), "last_hour": hour, "events": events})
+                except psycopg2.Error as exc:
+                    error = type(exc).__name__
+                    status = self._send(503, {"status": "unavailable", "error": "database_unreachable"})
             elif path == "/api/dbstats":
                 try:
                     status = self._send(200, db_stats())
@@ -262,6 +467,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if os.environ.get("ATM_TRAFFIC", "on") != "off":
+        threading.Thread(target=atm_traffic_loop, name="atm-traffic", daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     log.info("branch monolith starting", extra={"fields": {"port": PORT, "pid": os.getpid()}})

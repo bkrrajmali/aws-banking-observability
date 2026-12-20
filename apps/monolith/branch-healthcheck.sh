@@ -7,6 +7,8 @@
 # and, while PostgreSQL is up, self-managed DB internals (IaaS: no RDS to do it for us):
 #   <ns> Connections | ConnectionsUsedPct | LongestActiveQuerySeconds | CacheHitRatio
 #        DeadlocksPerMinute | DatabaseSizeBytes   {Application=ec2-branch-monolith, Component=postgresql}
+# and ATM cash levels (Component=atm):
+#   MinCassetteFillPct | AtmsLow | AtmsOutOfCash | AtmCashTotalInr | AtmWithdrawals | AtmDeclines | AtmRefills
 set -uo pipefail
 [ -f /etc/branch-monolith/env ] && . /etc/branch-monolith/env
 
@@ -67,12 +69,43 @@ if [ "$pg_ok" = 1 ]; then
   fi
 fi
 
+# ---- ATM cash levels ----
+atm_metrics=""
+atm_json='{}'
+if [ "$pg_ok" = 1 ]; then
+  LOW="${ATM_LOW_PCT:-20}"
+  ASQL="WITH c AS (SELECT atm_id, denomination * notes_loaded AS v, 100.0 * notes_loaded / notes_capacity AS pct FROM branch.atm_cassettes),
+    a AS (SELECT atm_id, sum(v) AS v, min(pct) AS mp FROM c GROUP BY atm_id)
+    SELECT round(min(mp)::numeric, 1), count(*) FILTER (WHERE mp < $LOW), count(*) FILTER (WHERE v < 2000), sum(v)::bigint,
+      (SELECT count(*) FROM branch.atm_events WHERE event_type = 'WITHDRAWAL' AND created_at > now() - interval '1 minute'),
+      (SELECT count(*) FROM branch.atm_events WHERE event_type = 'DECLINED' AND created_at > now() - interval '1 minute'),
+      (SELECT count(*) FROM branch.atm_events WHERE event_type = 'REFILL' AND created_at > now() - interval '1 minute')
+    FROM a"
+  if [ "$(id -u)" = 0 ] && [[ "${PGHOST:-/run/postgresql}" == /* ]] && id "${PG_ADMIN_USER:-postgres}" >/dev/null 2>&1; then
+    arow=$(runuser -u "${PG_ADMIN_USER:-postgres}" -- psql -h "${PGHOST:-/run/postgresql}" -d "${PGDATABASE:-branchbank}" -XAtq -F' ' -c "$ASQL" 2>/dev/null)
+  else
+    arow=$(psql -U "${PG_ADMIN_USER:-postgres}" -d "${PGDATABASE:-branchbank}" -XAtq -F' ' -c "$ASQL" 2>/dev/null)
+  fi
+  if read -r minfill atms_low atms_empty cash wds decl refills <<<"$arow" && [ -n "${refills:-}" ]; then
+    dims_atm="[{\"Name\":\"Application\",\"Value\":\"$APP\"},{\"Name\":\"Component\",\"Value\":\"atm\"}]"
+    atm_metrics=",{\"MetricName\":\"MinCassetteFillPct\",\"Dimensions\":$dims_atm,\"Value\":$minfill,\"Unit\":\"Percent\"}
+      ,{\"MetricName\":\"AtmsLow\",\"Dimensions\":$dims_atm,\"Value\":$atms_low,\"Unit\":\"Count\"}
+      ,{\"MetricName\":\"AtmsOutOfCash\",\"Dimensions\":$dims_atm,\"Value\":$atms_empty,\"Unit\":\"Count\"}
+      ,{\"MetricName\":\"AtmCashTotalInr\",\"Dimensions\":$dims_atm,\"Value\":$cash,\"Unit\":\"None\"}
+      ,{\"MetricName\":\"AtmWithdrawals\",\"Dimensions\":$dims_atm,\"Value\":$wds,\"Unit\":\"Count\"}
+      ,{\"MetricName\":\"AtmDeclines\",\"Dimensions\":$dims_atm,\"Value\":$decl,\"Unit\":\"Count\"}
+      ,{\"MetricName\":\"AtmRefills\",\"Dimensions\":$dims_atm,\"Value\":$refills,\"Unit\":\"Count\"}"
+    atm_json=$(jq -cn --argjson f "$minfill" --argjson l "$atms_low" --argjson e "$atms_empty" --argjson c "$cash" --argjson w "$wds" --argjson d "$decl" --argjson r "$refills" \
+      '{min_cassette_fill_pct:$f, atms_low:$l, atms_out_of_cash:$e, cash_total_inr:$c, withdrawals_1m:$w, declines_1m:$d, refills_1m:$r}')
+  fi
+fi
+
 dims_stock="[{\"Name\":\"Application\",\"Value\":\"$APP\"},{\"Name\":\"Check\",\"Value\":\"stock\"}]"
 dims_pg="[{\"Name\":\"Application\",\"Value\":\"$APP\"},{\"Name\":\"Check\",\"Value\":\"postgres-ready\"}]"
 data="[{\"MetricName\":\"Availability\",\"Dimensions\":$dims_stock,\"Value\":$stock_ok,\"Unit\":\"Count\"},
        {\"MetricName\":\"Availability\",\"Dimensions\":$dims_pg,\"Value\":$pg_ok,\"Unit\":\"Count\"}"
 [ "$stock_ok" = 1 ] && data="$data,{\"MetricName\":\"Latency\",\"Dimensions\":$dims_stock,\"Value\":$elapsed,\"Unit\":\"Milliseconds\"}"
-data="$data$db_metrics]"
+data="$data$db_metrics$atm_metrics]"
 
 publish=ok
 echo "$data" | jq -e . >/dev/null || { echo "invalid metric payload" >&2; publish=invalid; }
@@ -81,9 +114,9 @@ if [ "${METRICS_DRY_RUN:-0}" != "1" ] && [ "$publish" = ok ]; then
 fi
 
 line=$(jq -cn --arg ts "$(date -u +%FT%T.%3NZ)" --argjson http "${http:-0}" --argjson ms "$elapsed" \
-  --argjson stock "$stock_ok" --argjson pg "$pg_ok" --arg publish "$publish" --argjson db "$db_json" \
+  --argjson stock "$stock_ok" --argjson pg "$pg_ok" --arg publish "$publish" --argjson db "$db_json" --argjson atm "$atm_json" \
   '{timestamp:$ts, service:"branch-healthcheck", level:(if $stock==1 and $pg==1 then "INFO" else "ERROR" end),
-    message:"synthetic stock check", stock_http:$http, latency_ms:$ms, stock_ok:$stock, pg_ready:$pg, metric_publish:$publish, postgres:$db}')
+    message:"synthetic stock check", stock_http:$http, latency_ms:$ms, stock_ok:$stock, pg_ready:$pg, metric_publish:$publish, postgres:$db, atm:$atm}')
 echo "$line"
 mkdir -p "$(dirname "$LOG")" 2>/dev/null && echo "$line" >> "$LOG" 2>/dev/null
 exit 0

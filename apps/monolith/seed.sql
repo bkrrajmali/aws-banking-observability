@@ -23,8 +23,7 @@ ON CONFLICT (branch_code) DO UPDATE SET name = EXCLUDED.name, city = EXCLUDED.ci
 INSERT INTO atm_cassettes VALUES
   ('ATM-AW-01','Lobby',500,1850,2500),('ATM-AW-01','Lobby',200,1420,2500),('ATM-AW-01','Lobby',100,640,2500),
   ('ATM-AW-02','Drive-through',500,920,2500),('ATM-AW-02','Drive-through',200,2210,2500),('ATM-AW-02','Drive-through',100,300,2500)
-ON CONFLICT (atm_id, denomination) DO UPDATE SET location = EXCLUDED.location,
-  notes_loaded = EXCLUDED.notes_loaded, notes_capacity = EXCLUDED.notes_capacity;
+ON CONFLICT (atm_id, denomination) DO NOTHING; -- keep cash levels changed by withdrawals and refills
 
 INSERT INTO card_stock VALUES
   ('Debit · Classic',420,100),('Debit · Platinum',85,100),('Credit · Platinum Rewards',140,50),('Prepaid · Forex',36,40)
@@ -45,10 +44,9 @@ INSERT INTO atm_cassettes
 SELECT 'ATM-AW-' || lpad(a::text, 2, '0'),
        (ARRAY['Metro station','Mall food court','Railway station','Hospital lobby','College campus','Bus depot',
               'Tech park','Airport arrivals','Market road','Petrol pump'])[1 + a % 10] || ' ' || a,
-       d, ((a * 7 + d / 100 * 13) * 97) % 2300 + 120, 2500
+       d, 1000 + ((a * 7 + d / 100 * 13) * 97) % 1400, 2500
 FROM generate_series(3, 20) AS a, (VALUES (500), (200), (100)) AS den(d)
-ON CONFLICT (atm_id, denomination) DO UPDATE SET location = EXCLUDED.location,
-  notes_loaded = EXCLUDED.notes_loaded, notes_capacity = EXCLUDED.notes_capacity;
+ON CONFLICT (atm_id, denomination) DO NOTHING; -- keep cash levels changed by withdrawals and refills
 
 -- Four more card types (8 in total)
 INSERT INTO card_stock VALUES
@@ -92,3 +90,27 @@ ON CONFLICT (txn_id) DO NOTHING;
 CREATE SEQUENCE IF NOT EXISTS txn_id_seq START 100001;
 ALTER TABLE transactions ALTER COLUMN txn_id SET DEFAULT nextval('txn_id_seq');
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS balance_after_inr numeric(14,2);
+
+-- ======================= ATM cash simulation ===============================
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS atm_id text;
+
+CREATE TABLE IF NOT EXISTS atm_events (
+  event_id    bigserial PRIMARY KEY,
+  atm_id      text NOT NULL,
+  event_type  text NOT NULL,           -- WITHDRAWAL | DECLINED | REFILL
+  amount_inr  numeric(14,2) NOT NULL,
+  notes       jsonb,                   -- notes dispensed or added per denomination
+  account_no  text,
+  reason      text,
+  source      text NOT NULL,           -- customer | simulated | operator | cash-van
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS atm_events_created_at ON atm_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS atm_events_atm ON atm_events (atm_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL);
+INSERT INTO settings VALUES
+  ('atm_traffic_enabled', 'true'),     -- simulated customers withdrawing cash
+  ('atm_traffic_per_minute', '60'),
+  ('atm_auto_refill', 'false')         -- true = a cash van refills empty ATMs automatically
+ON CONFLICT (key) DO NOTHING;

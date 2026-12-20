@@ -110,3 +110,22 @@ fields @timestamp, @message
 filter message = "synthetic stock check"
 | stats avg(latency_ms) as avg_ms, min(stock_ok) as worst_stock, min(pg_ready) as worst_pg by bin(5m)
 ```
+
+## ATM activity (EC2 monolith app log)
+
+Saved as `banking-obs/ec2/atm-activity`: every withdrawal, decline, refill and settings change.
+
+```
+filter message like /atm/
+| fields @timestamp, message, atm_id, result, reason, amount_inr, source, cash_loaded_inr
+| sort @timestamp desc
+| limit 100
+```
+
+Saved as `banking-obs/ec2/atm-declines-by-atm`: which ATMs are turning customers away, and why.
+
+```
+filter message = "atm withdrawal" and result = "DECLINED"
+| stats count(*) as declines by atm_id, reason
+| sort declines desc
+```

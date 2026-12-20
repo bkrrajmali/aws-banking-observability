@@ -151,6 +151,25 @@ scripts/drills/drill-3-ec2-postgres-stop.sh recover # systemctl start postgresql
 
 ---
 
+## Drill 4: ATMs run out of cash on the EC2 monolith {#drill-4}
+
+**Story:** Friday evening rush hour. Customers drain the railway and metro ATMs and the bank must refill them before customers are turned away.
+
+| Step | Command | What to watch |
+|---|---|---|
+| Inject | `make drill4 STEP=start` | rush hour (480/min), cash van off, ATM-AW-12 emptied, ATM-AW-10 at 5% |
+| Observe | http://localhost:8081 | the amber **Low** then red **Out of cash** banner, declines in the activity feed |
+| Verify | `make drill4 STEP=verify` | `ec2-atm-cash-low` and `ec2-atm-out-of-cash` go to ALARM and email you; `ec2-stock-availability` stays OK |
+| Recover | **Refill all low ATMs** or `make drill4 STEP=recover` | `REFILL` events, alarms back to OK, OK email |
+
+**Signals:**
+- Dashboard `banking-obs-ec2`, row *ATMs*: the lowest-cassette line drops under the 20% annotation; out-of-cash steps to 1; declines rise; refills spike when you act.
+- Logs Insights `banking-obs/ec2/atm-declines-by-atm` shows which ATMs turn customers away, and why.
+
+**Lesson:** this is a *business* alarm, not an infrastructure one. CPU, memory, `/healthz` and `/stock` are all green while customers are turned away. Alarm on the business resource, here cash in the cassettes, and alert on **low** before **empty** so there is time to act. Leave the cash van on Manual during the drill, or it hides the problem; in real life that is the trade-off between automation and visibility.
+
+---
+
 ## Drill scorecard (fill in during training)
 
 | Drill | Time to first signal | Time to alarm | Root cause found via | Recovery verified |
@@ -158,3 +177,4 @@ scripts/drills/drill-3-ec2-postgres-stop.sh recover # systemctl start postgresql
 | 1 Inventory → 0 | | | | ☐ |
 | 2 SQL +2.5 s | | | | ☐ |
 | 3 EC2 PostgreSQL stopped | | | | ☐ |
+| 4 ATMs out of cash | | | | ☐ |

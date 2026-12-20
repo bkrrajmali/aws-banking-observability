@@ -165,6 +165,9 @@ variable "alarms" {
     ec2_pg_connections_pct    = optional(number, 80)
     ec2_pg_long_query_seconds = optional(number, 30)
     ec2_pg_cache_hit_pct      = optional(number, 90)
+    # EC2 ATMs (cash simulation)
+    atm_low_fill_pct     = optional(number, 20) # alarm when any cassette drops below this %
+    atm_declines_per_min = optional(number, 5)  # alarm when ATMs decline more withdrawals than this
     # RDS
     rds_cpu_pct             = optional(number, 80)
     rds_connections         = optional(number, 100)

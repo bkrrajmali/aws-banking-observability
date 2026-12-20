@@ -149,6 +149,25 @@ module "logging_ec2" {
         | limit 50
       EOT
     }
+    atm-activity = {
+      name           = "${var.project}/ec2/atm-activity"
+      log_group_keys = ["app"]
+      query          = <<-EOT
+        filter message like /atm/
+        | fields @timestamp, message, atm_id, result, reason, amount_inr, source, cash_loaded_inr
+        | sort @timestamp desc
+        | limit 100
+      EOT
+    }
+    atm-declines-by-atm = {
+      name           = "${var.project}/ec2/atm-declines-by-atm"
+      log_group_keys = ["app"]
+      query          = <<-EOT
+        filter message = "atm withdrawal" and result = "DECLINED"
+        | stats count(*) as declines by atm_id, reason
+        | sort declines desc
+      EOT
+    }
     teller-transactions = {
       name           = "${var.project}/ec2/teller-transactions"
       log_group_keys = ["app"]

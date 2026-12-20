@@ -12,6 +12,7 @@ locals {
   ec2_dims = { Application = "ec2-branch-monolith", Check = "stock" }
   ec2_pg   = { Application = "ec2-branch-monolith", Check = "postgres-ready" }
   ec2_db   = { Application = "ec2-branch-monolith", Component = "postgresql" }
+  ec2_atm  = { Application = "ec2-branch-monolith", Component = "atm" }
   rds_dims = { DBInstanceIdentifier = module.rds.identifier }
 
   k8s_services = ["gateway", "orders", "customers", "catalog", "inventory"]
@@ -215,6 +216,43 @@ module "monitoring_ec2" {
       datapoints_to_alarm = 3
       comparison_operator = "LessThanThreshold"
       threshold           = local.a.ec2_pg_cache_hit_pct
+      treat_missing_data  = "notBreaching"
+    }
+    # ---- ATMs (published by branch-healthcheck.sh from branch.atm_cassettes / atm_events) ----
+    atm-cash-low = {
+      description         = "An ATM cassette is below ${local.a.atm_low_fill_pct}% of capacity. Refill it from the branch app (http://localhost:8081)."
+      namespace           = local.metric_ns
+      metric_name         = "MinCassetteFillPct"
+      dimensions          = local.ec2_atm
+      statistic           = "Minimum"
+      evaluation_periods  = 2
+      datapoints_to_alarm = 2
+      comparison_operator = "LessThanThreshold"
+      threshold           = local.a.atm_low_fill_pct
+      treat_missing_data  = "notBreaching"
+    }
+    atm-out-of-cash = {
+      description         = "At least one ATM is out of cash (less than 2,000 INR) and is declining customers."
+      namespace           = local.metric_ns
+      metric_name         = "AtmsOutOfCash"
+      dimensions          = local.ec2_atm
+      statistic           = "Maximum"
+      evaluation_periods  = 2
+      datapoints_to_alarm = 2
+      comparison_operator = "GreaterThanOrEqualToThreshold"
+      threshold           = 1
+      treat_missing_data  = "notBreaching"
+    }
+    atm-declines-high = {
+      description         = "ATMs declined more than ${local.a.atm_declines_per_min} withdrawals a minute (no cash or customers without funds)."
+      namespace           = local.metric_ns
+      metric_name         = "AtmDeclines"
+      dimensions          = local.ec2_atm
+      statistic           = "Sum"
+      evaluation_periods  = 3
+      datapoints_to_alarm = 2
+      comparison_operator = "GreaterThanThreshold"
+      threshold           = local.a.atm_declines_per_min
       treat_missing_data  = "notBreaching"
     }
     pg-deadlocks = {

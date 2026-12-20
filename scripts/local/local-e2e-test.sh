@@ -8,6 +8,7 @@
 # Requires: python3 with requirements.txt installed, PostgreSQL server binaries (initdb, pg_ctl), curl, jq.
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export PGOPTIONS="-c client_min_messages=warning"
 WORK="$(mktemp -d /tmp/kestrel-local.XXXX)"
 PGPORT_LOCAL=55432
 PIDS=()
@@ -121,7 +122,7 @@ kill "$PID_inventory"; sleep 0.3; start_svc inventory
 step "Monolith (EC2 app) against local PostgreSQL"
 PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql"
 PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql" && ok "monolith seed idempotent"
-PGHOST=127.0.0.1 PGPORT=$PGPORT_LOCAL PGUSER=branchapp PGPASSWORD=branch PORT=18090 APP_LOG_FILE="$WORK/monolith.log" \
+PGHOST=127.0.0.1 PGPORT=$PGPORT_LOCAL PGUSER=branchapp PGPASSWORD=branch PORT=18090 APP_LOG_FILE="$WORK/monolith.log" ATM_TRAFFIC=off \
   python3 "$ROOT/apps/monolith/branch_monolith.py" >/dev/null 2>&1 & PIDS+=($!)
 for _ in $(seq 1 50); do curl -sf 127.0.0.1:18090/healthz >/dev/null && break; sleep 0.2; done
 [ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 200 ] && ok "monolith /stock 200" || bad "monolith /stock"
@@ -158,6 +159,56 @@ tpost() { curl -s -o "$WORK/t.json" -w '%{http_code}' -X POST -H 'Content-Type: 
 [ "$(curl -s 127.0.0.1:18090/api/summary | jq -r '.transactions[0].txn_id')" -ge 100001 ] && ok "new transactions listed first (txn_id >= 100001)" || bad "txn list"
 PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql"
 [ "$(PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -tAc "select balance_inr from branch.accounts where account_no='SB-1042-000118'")" = "189000.00" ] && ok "re-running seed keeps the new balance" || bad "seed rerun reset balance"
+
+step "ATM cash: withdrawals, alerts, refills, simulated customers"
+q() { PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -tAc "$1"; }
+apost() { curl -s -o "$WORK/a.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$2" "127.0.0.1:${3:-18090}$1"; }
+at=$(curl -s 127.0.0.1:18090/api/atms)
+echo "$at" | jq -e '(.atms|length) == 20 and .settings.traffic_enabled == true and .settings.per_minute == 60 and .settings.auto_refill == false' >/dev/null \
+  && ok "/api/atms: 20 ATMs, traffic on at 60/min, manual refill" || bad "atms: $(echo "$at" | head -c 300)"
+[ "$(echo "$at" | jq -r '.atms[]|select(.atm_id=="ATM-AW-02").status')" = LOW ] && ok "ATM-AW-02 starts LOW (100s cassette at 12%)" || bad "AW-02 not LOW"
+[ "$(apost /api/atm/withdraw '{"atm_id":"ATM-AW-01","amount_inr":5000,"account_no":"SB-1042-000118"}')" = 201 ] \
+  && jq -e '.result=="DISPENSED" and .notes=={"500":10} and .balance_inr=="184000.00"' "$WORK/a.json" >/dev/null \
+  && ok "withdraw 5000 at ATM-AW-01 -> 10 x 500 notes, balance 184000.00, txn $(jq -r .txn_id "$WORK/a.json")" || bad "withdraw: $(cat "$WORK/a.json")"
+[ "$(q "select notes_loaded from branch.atm_cassettes where atm_id='ATM-AW-01' and denomination=500")" = 1840 ] && ok "ATM-AW-01 500s cassette 1850 -> 1840" || bad "cassette not debited"
+[ "$(apost /api/atm/withdraw '{"atm_id":"ATM-AW-01","amount_inr":150}')" = 400 ] && ok "amount not a multiple of 100 -> 400" || bad "150 accepted"
+[ "$(apost /api/atm/withdraw '{"atm_id":"ATM-XX","amount_inr":1000}')" = 404 ] && ok "unknown ATM -> 404" || bad "unknown atm"
+[ "$(apost /api/atm/withdraw '{"atm_id":"ATM-AW-01","amount_inr":1000,"account_no":"SB-1042-000406"}')" = 422 ] && [ "$(jq -r .reason "$WORK/a.json")" = account_not_active ] \
+  && ok "KYC_REVIEW account at ATM -> 422 declined (account_not_active)" || bad "kyc: $(cat "$WORK/a.json")"
+q "update branch.atm_cassettes set notes_loaded = 0 where atm_id = 'ATM-AW-03'" >/dev/null
+[ "$(curl -s 127.0.0.1:18090/api/atms | jq -r '.atms[]|select(.atm_id=="ATM-AW-03").status')" = EMPTY ] && ok "drained ATM-AW-03 shows EMPTY" || bad "AW-03 not EMPTY"
+[ "$(apost /api/atm/withdraw '{"atm_id":"ATM-AW-03","amount_inr":2000}')" = 422 ] && [ "$(jq -r .reason "$WORK/a.json")" = cannot_dispense ] \
+  && ok "empty ATM declines -> 422 cannot_dispense" || bad "empty: $(cat "$WORK/a.json")"
+out=$(hc | tail -1)
+echo "$out" | jq -e '.atm.atms_out_of_cash >= 1 and .atm.atms_low >= 2 and .atm.declines_1m >= 2 and .atm.withdrawals_1m >= 1 and .atm.min_cassette_fill_pct == 0' >/dev/null \
+  && ok "healthcheck publishes ATM metrics: $(echo "$out" | jq -c .atm)" || bad "atm metrics: $out"
+[ "$(apost /api/atm/refill '{"atm_id":"ATM-AW-03"}')" = 201 ] && [ "$(jq -r '.refilled[0].cash_loaded_inr' "$WORK/a.json")" = 2000000 ] \
+  && ok "refill ATM-AW-03 -> loaded 20,00,000 INR" || bad "refill: $(cat "$WORK/a.json")"
+[ "$(apost /api/atm/refill '{"all_low":true}')" = 201 ] && jq -e '[.refilled[].atm_id] | index("ATM-AW-02") != null' "$WORK/a.json" >/dev/null \
+  && ok "refill all low -> $(jq -c '[.refilled[].atm_id]' "$WORK/a.json")" || bad "refill all: $(cat "$WORK/a.json")"
+curl -s 127.0.0.1:18090/api/atms | jq -e '.counts.LOW == 0 and .counts.EMPTY == 0 and .last_hour.refills >= 2' >/dev/null && ok "after refills: no LOW or EMPTY ATMs" || bad "still low after refill"
+out=$(hc | tail -1); echo "$out" | jq -e '.atm.atms_out_of_cash == 0 and .atm.atms_low == 0 and .atm.refills_1m >= 2' >/dev/null && ok "healthcheck: alarms would clear (0 low, 0 empty)" || bad "after refill: $out"
+[ "$(apost /api/atm/settings '{"per_minute":700}')" = 400 ] && ok "settings: per_minute 700 -> 400" || bad "700 accepted"
+[ "$(apost /api/atm/settings '{"per_minute":600,"traffic_enabled":true}')" = 200 ] && ok "settings: rush 600/min" || bad "settings: $(cat "$WORK/a.json")"
+PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql"
+[ "$(q "select notes_loaded from branch.atm_cassettes where atm_id='ATM-AW-01' and denomination=500")" = 1840 ] && [ "$(q "select value from branch.settings where key='atm_traffic_per_minute'")" = 600 ] \
+  && ok "re-running seed keeps cash levels and settings" || bad "seed reset ATM state"
+# simulated customers: a second process with the background thread on
+before=$(q "select count(*) from branch.atm_events where source='simulated'")
+q "update branch.atm_cassettes set notes_loaded = 0 where atm_id = 'ATM-AW-05'" >/dev/null
+q "update branch.settings set value='true' where key='atm_auto_refill'" >/dev/null
+PGHOST=127.0.0.1 PGPORT=$PGPORT_LOCAL PGUSER=branchapp PGPASSWORD=branch PORT=18091 APP_LOG_FILE="$WORK/monolith-traffic.log" \
+  python3 "$ROOT/apps/monolith/branch_monolith.py" >/dev/null 2>&1 & TPID=$!; PIDS+=("$TPID")
+sleep 6
+after=$(q "select count(*) from branch.atm_events where source='simulated'")
+[ $((after - before)) -ge 20 ] && ok "simulated customers: $((after - before)) ATM withdrawals in 6 s at 600/min" || bad "simulated only $((after - before))"
+[ "$(q "select count(*) from branch.atm_events where atm_id='ATM-AW-05' and event_type='REFILL' and source='cash-van'")" -ge 1 ] && ok "cash van auto-refilled empty ATM-AW-05" || bad "no cash-van refill"
+grep -q '"message": "atm withdrawal"' "$WORK/monolith-traffic.log" && ok "withdrawals logged as structured JSON" || bad "no atm logs"
+[ "$(apost /api/atm/settings '{"traffic_enabled":false}' 18091)" = 200 ] && sleep 1 && c1=$(q "select count(*) from branch.atm_events where source='simulated'") && sleep 2 \
+  && [ "$c1" = "$(q "select count(*) from branch.atm_events where source='simulated'")" ] && ok "pausing traffic from the API stops withdrawals" || bad "traffic did not pause"
+[ "$(q "select count(*) from branch.accounts where balance_inr < 0")" = 0 ] && ok "no account went negative" || bad "negative balances"
+[ "$(q "select count(*) from branch.atm_cassettes where notes_loaded < 0")" = 0 ] && ok "no cassette went negative" || bad "negative cassettes"
+kill "$TPID" 2>/dev/null || true
 
 step "Drill 3 (local): stop PostgreSQL"
 "${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -m fast stop >/dev/null

@@ -175,7 +175,8 @@ locals {
   ]
 
   # ============================== EC2 ======================================
-  ec2_dbm = ["Application", "ec2-branch-monolith", "Component", "postgresql"]
+  ec2_dbm  = ["Application", "ec2-branch-monolith", "Component", "postgresql"]
+  ec2_atmm = ["Application", "ec2-branch-monolith", "Component", "atm"]
   ec2_widgets = [
     merge(local.text, { y = 0, properties = { markdown = "# EC2 · branch monolith + self-managed PostgreSQL (IaaS)\nInstance `${local.iid}` · systemd: `branch-monolith`, `postgresql`, `branch-healthcheck.timer` · admin via SSM only. Independent of EKS/RDS. Runbook: Drill 3." } }),
     { type = "alarm", x = 0, y = 2, width = 24, height = 3, properties = { title = "EC2 alarms (host, app, database)", alarms = "__ALARMS__" } },
@@ -261,6 +262,37 @@ locals {
       properties = {
         title = "Monolith app + local PostgreSQL + timer logs (latest)", region = local.rg, view = "table"
         query = "SOURCE '${local.monolith_log_groups.app}' | SOURCE '${local.monolith_log_groups.postgresql}' | SOURCE '${local.monolith_log_groups.healthcheck}' | fields @timestamp, @log, @message | sort @timestamp desc | limit 25"
+      }
+    },
+    merge(local.text, { y = 32, height = 1, properties = { markdown = "### ATMs: cash levels, withdrawals and refills (alarm below ${var.alarms.atm_low_fill_pct}% per cassette)" } }),
+    {
+      type = "metric", x = 0, y = 33, width = 8, height = 6
+      properties = {
+        title = "Lowest cassette fill % and ATMs low / out of cash", region = local.rg, view = "timeSeries", period = 60
+        metrics = [
+          concat([local.ns, "MinCassetteFillPct"], local.ec2_atmm, [{ stat = "Minimum", label = "lowest cassette %" }]),
+          concat([local.ns, "AtmsLow"], local.ec2_atmm, [{ stat = "Maximum", label = "ATMs low", yAxis = "right" }]),
+          concat([local.ns, "AtmsOutOfCash"], local.ec2_atmm, [{ stat = "Maximum", label = "ATMs out of cash", yAxis = "right" }]),
+        ]
+        annotations = { horizontal = [{ value = var.alarms.atm_low_fill_pct, label = "low alarm" }] }
+      }
+    },
+    {
+      type = "metric", x = 8, y = 33, width = 8, height = 6
+      properties = {
+        title   = "Cash in all ATMs (INR)", region = local.rg, view = "timeSeries", period = 60
+        metrics = [concat([local.ns, "AtmCashTotalInr"], local.ec2_atmm, [{ stat = "Minimum", label = "cash loaded" }])]
+      }
+    },
+    {
+      type = "metric", x = 16, y = 33, width = 8, height = 6
+      properties = {
+        title = "Withdrawals, declines and refills per minute", region = local.rg, view = "timeSeries", stat = "Sum", period = 60
+        metrics = [
+          concat([local.ns, "AtmWithdrawals"], local.ec2_atmm, [{ label = "withdrawals" }]),
+          concat([local.ns, "AtmDeclines"], local.ec2_atmm, [{ label = "declines" }]),
+          concat([local.ns, "AtmRefills"], local.ec2_atmm, [{ label = "refills" }]),
+        ]
       }
     },
   ]
