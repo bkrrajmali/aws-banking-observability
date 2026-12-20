@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the branch synthetic check every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=false
+Unit=branch-healthcheck.service
+
+[Install]
+WantedBy=timers.target

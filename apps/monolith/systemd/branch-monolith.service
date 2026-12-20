@@ -1,0 +1,23 @@
+[Unit]
+Description=Kestrel Bank branch-operations monolith
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+# NOTE: Wants= (not Requires=/BindsTo=) so stopping PostgreSQL does NOT stop the app.
+# That keeps /healthz alive in Drill 3 while /stock returns 503.
+
+[Service]
+Type=simple
+User=branchapp
+Group=branchapp
+EnvironmentFile=/etc/branch-monolith/env
+WorkingDirectory=/opt/branch-monolith
+ExecStart=/usr/bin/python3 /opt/branch-monolith/branch_monolith.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ReadWritePaths=/var/log/branch-monolith
+
+[Install]
+WantedBy=multi-user.target

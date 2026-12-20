@@ -1,0 +1,9 @@
+build/
+terraform/.terraform/
+terraform/.terraform.lock.hcl
+terraform/terraform.tfstate*
+# terraform/terraform.tfvars is committed on purpose: it holds every lab setting.
+# Uncomment the next line if you put anything private in it.
+# terraform/terraform.tfvars
+__pycache__/
+*.pyc

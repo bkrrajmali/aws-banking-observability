@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: banking-config
+  namespace: banking
+data:
+  AWS_REGION: "${AWS_REGION}"
+  DB_HOST: "${DB_HOST}"
+  DB_PORT: "5432"
+  DB_NAME: "${DB_NAME}"
+  DB_AUTH_MODE: "iam"
+  DB_SSLMODE: "verify-full"
+  ORDERS_URL: "http://orders.banking.svc.cluster.local"
+  CUSTOMERS_URL: "http://customers.banking.svc.cluster.local"
+  CATALOG_URL: "http://catalog.banking.svc.cluster.local"
+  INVENTORY_URL: "http://inventory.banking.svc.cluster.local"
+  DOWNSTREAM_TIMEOUT_SECONDS: "5"
+  GATEWAY_TIMEOUT_SECONDS: "8"
+  INVENTORY_SQL_DELAY_SECONDS: "0"
+  LOG_LEVEL: "INFO"

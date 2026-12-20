@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: checkout-canary
+  namespace: banking
+  labels: { app: checkout-canary, app.kubernetes.io/part-of: banking-checkout }
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 50
+      ttlSecondsAfterFinished: 900
+      template:
+        metadata:
+          labels: { app: checkout-canary }
+        spec:
+          serviceAccountName: checkout-canary
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: checkout-canary
+              image: ${IMAGE}
+              command: ["python", "-m", "jobs.checkout_canary"]
+              env:
+                - { name: AWS_REGION, value: "${AWS_REGION}" }
+                - { name: CHECKOUT_URL, value: "http://gateway.banking.svc.cluster.local/checkout?order_id=ORD-1001" }
+                - { name: METRIC_NAMESPACE, value: "${METRIC_NAMESPACE}" }
+                - { name: CANARY_APPLICATION, value: "eks-banking-checkout" }
+                - { name: CANARY_TIMEOUT_SECONDS, value: "10" }
+                - { name: EXPECTED_ORDER_ID, value: "ORD-1001" }
+                - { name: EXPECTED_CUSTOMER_ID, value: "CUST-001" }
+                - { name: EXPECTED_SKU, value: "CARD-PLAT-RWD" }
+              resources:
+                requests: { cpu: 20m, memory: 64Mi }
+                limits: { cpu: 200m, memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }

@@ -1,0 +1,30 @@
+{
+  "agent": { "metrics_collection_interval": 60, "run_as_user": "root" },
+  "metrics": {
+    "namespace": "CWAgent",
+    "append_dimensions": { "InstanceId": "${aws:InstanceId}" },
+    "aggregation_dimensions": [["InstanceId"]],
+    "metrics_collected": {
+      "cpu": { "measurement": ["usage_active", "usage_iowait"], "totalcpu": true },
+      "mem": { "measurement": ["mem_used_percent", "mem_available"] },
+      "disk": { "measurement": ["used_percent", "inodes_free"], "resources": ["/"], "drop_device": true },
+      "swap": { "measurement": ["swap_used_percent"] },
+      "procstat": [
+        { "pattern": "branch_monolith.py", "measurement": ["pid_count", "cpu_usage", "memory_rss"] },
+        { "exe": "postgres", "measurement": ["pid_count", "cpu_usage", "memory_rss"] }
+      ]
+    }
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          { "file_path": "/var/log/branch-monolith/app.log", "log_group_name": "__LOG_GROUP_APP__", "log_stream_name": "{instance_id}", "retention_in_days": -1 },
+          { "file_path": "/var/lib/pgsql/data/log/postgresql-*.log", "log_group_name": "__LOG_GROUP_PG__", "log_stream_name": "{instance_id}",
+            "multi_line_start_pattern": "^\\d{4}-\\d{2}-\\d{2} ", "retention_in_days": -1 },
+          { "file_path": "/var/log/branch-healthcheck/healthcheck.log", "log_group_name": "__LOG_GROUP_HC__", "log_stream_name": "{instance_id}", "retention_in_days": -1 }
+        ]
+      }
+    }
+  }
+}

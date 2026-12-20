@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kestrel Bank · Card Checkout</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/latin-400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/latin-600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fraunces@5/latin-500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5/latin-400.css">
+<style>
+  :root{
+    --paper:#F4F1EA; --card:#FFFFFF; --ink:#0E1A2B; --ink-2:#4A5568; --ink-3:#8A93A3;
+    --line:#E6E0D4; --teal:#0F5C55; --teal-2:#E3F0EC; --brass:#B8914A; --brass-2:#F6EEDC;
+    --ok:#1E7F55; --ok-bg:#E4F4EC; --bad:#B93A26; --bad-bg:#FBE9E5; --warn:#A86A12; --warn-bg:#FCF1DE;
+    --r:18px; --shadow:0 1px 2px rgba(14,26,43,.04),0 8px 28px rgba(14,26,43,.06);
+    --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+    --serif:"Fraunces",ui-serif,Georgia,serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  }
+  *{box-sizing:border-box} html,body{margin:0}
+  body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 24px 48px}
+  header{position:sticky;top:0;z-index:5;background:rgba(244,241,234,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .bar{max-width:1200px;margin:0 auto;padding:14px 24px;display:flex;align-items:center;gap:16px}
+  .brand{display:flex;align-items:center;gap:10px;font-family:var(--serif);font-size:20px;letter-spacing:-.01em}
+  .brand svg{flex:none}
+  .crumb{color:var(--ink-3);font-size:13px;padding-left:14px;border-left:1px solid var(--line)}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--ink-2);white-space:nowrap}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ink-3)}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 4px rgba(30,127,85,.15)} .dot.bad{background:var(--bad);box-shadow:0 0 0 4px rgba(185,58,38,.15)} .dot.warn{background:var(--warn);box-shadow:0 0 0 4px rgba(168,106,18,.15)}
+  .pill.demo{background:var(--brass-2);border-color:#EADBB8;color:#7A5B1E}
+
+  .hero{padding:32px 0 18px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+  .hero h1{font-family:var(--serif);font-weight:500;font-size:38px;line-height:1.1;margin:0;letter-spacing:-.02em}
+  .hero p{margin:8px 0 0;color:var(--ink-2);max-width:560px}
+  .orders{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:8px 12px;cursor:pointer;text-align:left;font:inherit;color:inherit;transition:.15s}
+  .chip small{display:block;color:var(--ink-3);font-size:11px;font-family:var(--mono)}
+  .chip:hover{border-color:#CFC6B4} .chip[aria-pressed=true]{border-color:var(--teal);background:var(--teal-2);box-shadow:inset 0 0 0 1px var(--teal)}
+
+  .grid{display:grid;grid-template-columns:7fr 5fr;gap:20px;align-items:start}
+  @media (max-width:960px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:22px}
+  .panel h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin:0 0 14px;font-weight:600}
+  .stack{display:grid;gap:20px;align-content:start}
+
+  /* card visual */
+  .cardrow{display:grid;grid-template-columns:minmax(260px,360px) 1fr;gap:24px;align-items:center}
+  @media (max-width:700px){.cardrow{grid-template-columns:1fr}}
+  .cc{aspect-ratio:1.586;border-radius:20px;padding:22px;color:#fff;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 18px 40px rgba(14,26,43,.25);transition:background .4s}
+  .cc::after{content:"";position:absolute;inset:-40% -10% auto auto;width:80%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.22),transparent 60%)}
+  .cc .top{display:flex;justify-content:space-between;align-items:center;position:relative;z-index:1}
+  .cc .tier{font-size:11px;letter-spacing:.18em;text-transform:uppercase;opacity:.85}
+  .chipgfx{width:40px;height:30px;border-radius:6px;background:linear-gradient(135deg,#F3D99B,#B8914A);position:relative}
+  .chipgfx::before{content:"";position:absolute;inset:7px 0;border-top:1px solid rgba(0,0,0,.25);border-bottom:1px solid rgba(0,0,0,.25)}
+  .cc .num{font-family:var(--mono);font-size:18px;letter-spacing:.14em;position:relative;z-index:1}
+  .cc .bottom{display:flex;justify-content:space-between;align-items:flex-end;position:relative;z-index:1}
+  .cc .holder{font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+  .cc .net{font-family:var(--serif);font-size:20px;font-style:italic}
+  .t-Platinum{background:linear-gradient(135deg,#0F5C55 0%,#2D8077 55%,#9BC7BE 130%)}
+  .t-Signature{background:linear-gradient(135deg,#13213A 0%,#24395E 60%,#B8914A 160%)}
+  .t-Business{background:linear-gradient(135deg,#1F2A2E 0%,#3A4A4F 60%,#5E8C7A 150%)}
+  .t-Infinite{background:linear-gradient(135deg,#0B0B0C 0%,#2A2620 60%,#C9A45C 170%)}
+  .pname{font-family:var(--serif);font-size:26px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+  .muted{color:var(--ink-2)} .tiny{font-size:12px;color:var(--ink-3)}
+  .features{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px}
+  .features li{display:flex;gap:10px;align-items:center}
+  .features li::before{content:"";width:18px;height:18px;border-radius:50%;flex:none;background:var(--teal-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%230F5C55' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat}
+
+  /* customer */
+  .cust{display:flex;gap:14px;align-items:center}
+  .avatar{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-family:var(--serif);font-size:20px;background:var(--brass-2);color:#7A5B1E;flex:none}
+  .kv{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+  .kv div{background:#FAF8F3;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .kv b{display:block;font-size:15px;font-weight:600}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
+  .badge.ok{background:var(--ok-bg);color:var(--ok)} .badge.bad{background:var(--bad-bg);color:var(--bad)} .badge.warn{background:var(--warn-bg);color:var(--warn)}
+
+  /* summary */
+  .lines{display:grid;gap:10px;margin:4px 0 16px}
+  .line{display:flex;justify-content:space-between}
+  .total{display:flex;justify-content:space-between;align-items:baseline;border-top:1px dashed var(--line);padding-top:14px}
+  .total .amt{font-family:var(--serif);font-size:34px;letter-spacing:-.02em}
+  .stockbox{display:flex;justify-content:space-between;align-items:center;margin:16px 0;padding:12px 14px;border-radius:12px;background:#FAF8F3;border:1px solid var(--line)}
+  button.primary{width:100%;border:0;border-radius:14px;padding:14px 18px;font:600 15px var(--sans);color:#fff;background:var(--ink);cursor:pointer;display:flex;justify-content:center;gap:10px;align-items:center;transition:.15s}
+  button.primary:hover{background:#1C2C44} button.primary:disabled{opacity:.6;cursor:progress}
+  .spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:s .8s linear infinite;display:none}
+  .busy .spin{display:inline-block} @keyframes s{to{transform:rotate(360deg)}}
+  .alert{display:none;margin-bottom:16px;padding:14px 16px;border-radius:14px;background:var(--bad-bg);color:var(--bad);border:1px solid #F1C9C0}
+  .alert b{display:block;margin-bottom:2px}
+  .alert.show{display:block}
+
+  /* observability */
+  .ridrow{display:flex;gap:8px;align-items:center;justify-content:space-between;background:#0E1A2B;color:#DDE6F0;border-radius:12px;padding:10px 12px;font-family:var(--mono);font-size:12px}
+  .ridrow button{background:rgba(255,255,255,.08);border:0;color:#fff;border-radius:8px;padding:4px 8px;font:inherit;cursor:pointer}
+  .wf{display:grid;gap:9px;margin-top:16px}
+  .wf .row{display:grid;grid-template-columns:96px 1fr 64px;gap:10px;align-items:center;font-size:12px}
+  .wf .track{height:10px;border-radius:6px;background:#F0ECE3;position:relative;overflow:hidden}
+  .wf .fill{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--teal);transition:all .4s}
+  .wf .fill.slow{background:var(--warn)} .wf .fill.err{background:var(--bad)}
+  .wf .ms{text-align:right;font-family:var(--mono);color:var(--ink-2)}
+  .spark{margin-top:16px}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2);cursor:pointer;user-select:none}
+  .toggle input{accent-color:var(--teal)}
+  .sim{display:none;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .sim.show{display:flex}
+  .sim button{border:1px dashed #D5C7A6;background:var(--brass-2);color:#7A5B1E;border-radius:10px;padding:6px 10px;font:600 12px var(--sans);cursor:pointer}
+  .sim button[aria-pressed=true]{background:#7A5B1E;color:#fff;border-style:solid}
+  @media (max-width:700px){
+    .crumb,.pill.env{display:none} .brand{font-size:18px;white-space:nowrap} .bar{gap:8px;padding:12px 16px;flex-wrap:wrap} .bar .pill{font-size:11px;padding:4px 8px}
+    .wrap{padding:0 16px 40px} .hero h1{font-size:30px} .kv{grid-template-columns:repeat(2,1fr)!important}
+    .wf .row{grid-template-columns:80px 1fr 56px}
+  }
+  footer{margin-top:28px;color:var(--ink-3);font-size:12px;text-align:center}
+  .skeleton{color:transparent!important;background:linear-gradient(90deg,#EEE9DF,#F7F4EE,#EEE9DF);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:6px}
+  @keyframes sk{to{background-position:-200% 0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0E1A2B"/><path d="M8 23 L16 8 L24 23 M11.5 17.5 H20.5" stroke="#C9A45C" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Kestrel Bank
+    </div>
+    <div class="crumb">Cards · Instant issuance checkout</div>
+    <div class="spacer"></div>
+    <span class="pill demo" id="demoPill" hidden>Demo data</span>
+    <span class="pill"><span class="dot" id="liveDot"></span><span id="liveText">Connecting…</span></span>
+    <span class="pill env">EKS · ap-south-1</span>
+  </div>
+</header>
+
+<div class="wrap">
+  <section class="hero">
+    <div>
+      <h1>Review &amp; confirm card issuance</h1>
+      <p>Every checkout passes through five services: gateway, orders, customers, catalog and inventory. The trace panel shows how long each hop takes.</p>
+    </div>
+    <div class="orders" id="orderChips" role="group" aria-label="Seeded orders"></div>
+  </section>
+
+  <div class="grid">
+    <div class="stack">
+      <section class="panel">
+        <h2>Product</h2>
+        <div class="cardrow">
+          <div class="cc t-Platinum" id="ccVisual">
+            <div class="top"><span class="tier" id="ccTier">—</span><span class="chipgfx"></span></div>
+            <div class="num">•••• •••• •••• <span id="ccLast">0000</span></div>
+            <div class="bottom"><span class="holder" id="ccHolder">—</span><span class="net" id="ccNet">—</span></div>
+          </div>
+          <div>
+            <p class="pname" id="pName"><span class="skeleton">Loading product</span></p>
+            <div class="muted" id="pMeta">—</div>
+            <ul class="features" id="pFeatures"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Account holder</h2>
+        <div class="cust">
+          <div class="avatar" id="cInit">—</div>
+          <div style="flex:1">
+            <div style="font-weight:600;font-size:16px" id="cName">—</div>
+            <div class="tiny" id="cMail">—</div>
+          </div>
+          <span class="badge ok" id="cKyc">—</span>
+        </div>
+        <div class="kv">
+          <div><span class="tiny">Segment</span><b id="cSeg">—</b></div>
+          <div><span class="tiny">Credit score</span><b id="cScore">—</b></div>
+          <div><span class="tiny">Customer since</span><b id="cSince">—</b></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Order</h2>
+        <div class="kv" style="grid-template-columns:repeat(4,1fr);margin-top:0">
+          <div><span class="tiny">Order ID</span><b id="oId" style="font-family:var(--mono);font-size:13px">—</b></div>
+          <div><span class="tiny">Quantity</span><b id="oQty">—</b></div>
+          <div><span class="tiny">Placed via</span><b id="oChan">—</b></div>
+          <div><span class="tiny">Order state</span><b id="oState">—</b></div>
+        </div>
+        <p class="tiny" style="margin:12px 0 0">Checkout path: gateway → orders → customers · catalog · inventory. One request ID is carried through all five services and written to every log line.</p>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel">
+        <h2>Checkout summary</h2>
+        <div class="alert" id="alert"><b id="alertTitle">Checkout unavailable</b><span id="alertBody"></span></div>
+        <div class="lines">
+          <div class="line"><span class="muted">Annual fee</span><span id="sFee">—</span></div>
+          <div class="line"><span class="muted">GST (18%)</span><span id="sGst">—</span></div>
+          <div class="line"><span class="muted">Channel</span><span id="sChan">—</span></div>
+        </div>
+        <div class="total"><span class="muted">Total due today</span><span class="amt" id="sTotal">—</span></div>
+        <div class="stockbox">
+          <div><div style="font-weight:600" id="stCenter">Card stock</div><div class="tiny" id="stUnits">—</div></div>
+          <span class="badge" id="stBadge">—</span>
+        </div>
+        <button class="primary" id="runBtn"><span class="spin"></span><span id="runLabel">Run checkout</span></button>
+      </section>
+
+      <section class="panel">
+        <h2>Observability · this request</h2>
+        <div class="ridrow"><span id="rid">request id —</span><button id="copyRid" type="button">Copy</button></div>
+        <div class="meta">
+          <span class="pill" id="mStatus">HTTP —</span>
+          <span class="pill" id="mLatency">— ms end-to-end</span>
+        </div>
+        <div class="wf" id="waterfall"></div>
+        <svg class="spark" id="spark" width="100%" height="56" viewBox="0 0 300 56" preserveAspectRatio="none" aria-label="Recent checkout latency"></svg>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <span class="tiny">Last 24 checkouts · latency trend</span>
+          <label class="toggle"><input type="checkbox" id="auto"> Auto-run every 5 s</label>
+        </div>
+        <div class="sim" id="sim">
+          <span class="tiny" style="width:100%">Preview the drills (demo mode only):</span>
+          <button type="button" data-sim="down" aria-pressed="false">Drill 1 · Inventory scaled to 0</button>
+          <button type="button" data-sim="slow" aria-pressed="false">Drill 2 · +2.5 s SQL delay</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <footer>Kestrel Bank is a fictional bank for an AWS observability training lab. Customer data is synthetic.</footer>
+</div>
+
+<script>
+(() => {
+  const ORDERS = [
+    {id:"ORD-1001", who:"Aarav Sharma"}, {id:"ORD-1002", who:"Diya Iyer"},
+    {id:"ORD-1003", who:"Kabir Mehta"}, {id:"ORD-1004", who:"Ananya Rao"}];
+  const SLOW_MS = 2000;
+  const $ = id => document.getElementById(id);
+  const inr = (v, cur="INR") => new Intl.NumberFormat("en-IN",{style:"currency",currency:cur,maximumFractionDigits:2}).format(Number(v));
+  const isStatic = location.protocol === "file:" || location.protocol === "about:" || location.protocol === "blob:" || location.pathname.endsWith(".html");
+  let demo = isStatic, sim = null, current = "ORD-1001", history = [], timer = null;
+
+  // ---------- demo dataset (mirrors jobs/db_bootstrap.py seed) ----------
+  const D = {
+    customers:{
+      "CUST-001":{customer_id:"CUST-001",full_name:"Aarav Sharma",email:"aarav.sharma@example.com",segment:"Private Banking",kyc_status:"VERIFIED",city:"Mumbai",relationship_since:"2016-04-11",credit_score:812},
+      "CUST-002":{customer_id:"CUST-002",full_name:"Diya Iyer",email:"diya.iyer@example.com",segment:"Salaried Premium",kyc_status:"VERIFIED",city:"Bengaluru",relationship_since:"2019-09-02",credit_score:774},
+      "CUST-003":{customer_id:"CUST-003",full_name:"Kabir Mehta",email:"kabir.mehta@example.com",segment:"Business",kyc_status:"VERIFIED",city:"Pune",relationship_since:"2021-01-19",credit_score:741},
+      "CUST-004":{customer_id:"CUST-004",full_name:"Ananya Rao",email:"ananya.rao@example.com",segment:"Young Professional",kyc_status:"VERIFIED",city:"Hyderabad",relationship_since:"2023-06-30",credit_score:705}},
+    products:{
+      "CARD-PLAT-RWD":{sku:"CARD-PLAT-RWD",name:"Platinum Rewards Credit Card",network:"Visa",tier:"Platinum",annual_fee:"2999.00",currency:"INR",reward_rate:"2.50",features:["5x points on travel","Airport lounge 8/yr","Fuel surcharge waiver"]},
+      "CARD-SIG-TRV":{sku:"CARD-SIG-TRV",name:"Signature Travel Card",network:"Mastercard",tier:"Signature",annual_fee:"4999.00",currency:"INR",reward_rate:"3.00",features:["Zero forex markup","Unlimited lounge","Travel insurance"]},
+      "CARD-BIZ-DBT":{sku:"CARD-BIZ-DBT",name:"Business Debit Card",network:"RuPay",tier:"Business",annual_fee:"499.00",currency:"INR",reward_rate:"1.00",features:["GST invoices","Bulk payouts","Expense tags"]},
+      "CARD-METAL-ELT":{sku:"CARD-METAL-ELT",name:"Metal Elite Card",network:"Visa",tier:"Infinite",annual_fee:"12500.00",currency:"INR",reward_rate:"4.00",features:["Concierge 24x7","Golf access","Metal card"]}},
+    stock:{
+      "CARD-PLAT-RWD":["Mumbai BKC Issuance Hub",1240,40],"CARD-SIG-TRV":["Mumbai BKC Issuance Hub",380,12],
+      "CARD-BIZ-DBT":["Pune Card Vault",2100,75],"CARD-METAL-ELT":["Mumbai BKC Issuance Hub",0,0]},
+    orders:{
+      "ORD-1001":["CUST-001","CARD-PLAT-RWD",1,"mobile-app"],"ORD-1002":["CUST-002","CARD-SIG-TRV",1,"net-banking"],
+      "ORD-1003":["CUST-003","CARD-BIZ-DBT",3,"relationship-manager"],"ORD-1004":["CUST-004","CARD-METAL-ELT",1,"mobile-app"]}
+  };
+  const jitter = (a,b) => Math.round((a + Math.random()*(b-a))*10)/10;
+  function demoCheckout(orderId){
+    const rid = "req-" + Math.random().toString(16).slice(2,18);
+    const [cid, sku, qty, channel] = D.orders[orderId];
+    if (sim === "down") return {status:503, rid, body:{error:"upstream_unavailable",dependency:"inventory",detail:"ConnectionError",service:"orders",request_id:rid}, ms: jitter(18,40)};
+    const st = D.stock[sku], invMs = sim === "slow" ? jitter(2508,2560) : jitter(6,14);
+    const t = {orders_db:jitter(1.5,4), customers:jitter(5,12), catalog:jitter(5,11), inventory:invMs};
+    const orders = t.orders_db + t.customers + t.catalog + t.inventory + jitter(2,5);
+    const total = orders + jitter(2,6);
+    const fee = Number(D.products[sku].annual_fee) * qty, gst = Math.round(fee*0.18*100)/100;
+    return {status:200, rid, ms: total + jitter(3,8), body:{
+      request_id:rid, checkout_status: st[1]-st[2] > 0 ? "CONFIRMED":"WAITLISTED",
+      order:{order_id:orderId,customer_id:cid,sku,quantity:qty,channel,status:"AWAITING_CHECKOUT"},
+      customer:D.customers[cid], product:D.products[sku],
+      inventory:{sku,issuance_center:st[0],available_units:st[1],reserved_units:st[2],in_stock:st[1]-st[2]>0},
+      pricing:{currency:"INR",annual_fee:fee.toFixed(2),gst_18pct:gst.toFixed(2),total_due:(fee+gst).toFixed(2)},
+      timings_ms:{gateway_total:Math.round(total*10)/10,orders:Math.round(orders*10)/10,...t}}};
+  }
+
+  async function liveCheckout(orderId){
+    const started = performance.now();
+    const res = await fetch(`checkout?order_id=${encodeURIComponent(orderId)}`, {headers:{"Accept":"application/json"}});
+    // No gateway behind this page (static preview): fall back to demo data.
+    if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("no backend");
+    const body = await res.json().catch(() => ({}));
+    return {status:res.status, rid: res.headers.get("X-Request-ID") || body.request_id, body, ms: Math.round((performance.now()-started)*10)/10};
+  }
+
+  // ---------- rendering ----------
+  function chips(){
+    $("orderChips").innerHTML = ORDERS.map(o => `<button class="chip" aria-pressed="${o.id===current}" data-order="${o.id}">${o.who}<small>${o.id}</small></button>`).join("");
+  }
+  function setLive(state, text){ $("liveDot").className = "dot " + state; $("liveText").textContent = text; }
+
+  function renderOk(r){
+    const b = r.body, p = b.product, c = b.customer, s = b.inventory, pr = b.pricing;
+    $("alert").classList.remove("show");
+    $("ccVisual").className = "cc t-" + p.tier;
+    $("ccTier").textContent = p.tier; $("ccNet").textContent = p.network;
+    $("ccHolder").textContent = c.full_name; $("ccLast").textContent = String(4800 + c.credit_score).slice(-4);
+    $("pName").textContent = p.name;
+    $("pMeta").textContent = `${p.network} · ${p.reward_rate}% value back · SKU ${p.sku}`;
+    $("pFeatures").innerHTML = (p.features||[]).map(f => `<li>${f}</li>`).join("");
+    $("cInit").textContent = c.full_name.split(" ").map(w => w[0]).join("").slice(0,2);
+    $("cName").textContent = c.full_name; $("cMail").textContent = `${c.email} · ${c.city}`;
+    $("cKyc").textContent = c.kyc_status === "VERIFIED" ? "KYC verified" : c.kyc_status;
+    $("cKyc").className = "badge " + (c.kyc_status === "VERIFIED" ? "ok" : "warn");
+    $("cSeg").textContent = c.segment; $("cScore").textContent = c.credit_score;
+    $("cSince").textContent = new Date(c.relationship_since).toLocaleDateString("en-IN",{month:"short",year:"numeric"});
+    $("sFee").textContent = inr(pr.annual_fee, pr.currency); $("sGst").textContent = inr(pr.gst_18pct, pr.currency);
+    $("sChan").textContent = b.order.channel.replace(/-/g," ");
+    $("oId").textContent = b.order.order_id; $("oQty").textContent = b.order.quantity;
+    $("oChan").textContent = b.order.channel.replace(/-/g," "); $("oState").textContent = b.checkout_status === "CONFIRMED" ? "Ready to issue" : "Waitlisted"; $("sTotal").textContent = inr(pr.total_due, pr.currency);
+    $("stCenter").textContent = s.issuance_center;
+    $("stUnits").textContent = `${(s.available_units - s.reserved_units).toLocaleString("en-IN")} cards free · ${s.reserved_units} reserved`;
+    $("stBadge").textContent = s.in_stock ? "In stock" : "Waitlist"; $("stBadge").className = "badge " + (s.in_stock ? "ok" : "warn");
+    waterfall(b.timings_ms);
+  }
+
+  function renderFail(r){
+    const b = r.body || {};
+    $("alertTitle").textContent = b.dependency ? `Checkout unavailable — ${b.dependency} is not responding` : `Checkout failed (HTTP ${r.status})`;
+    $("alertBody").textContent = `The ${b.service || "gateway"} service returned ${b.error || "an error"}${b.detail ? " (" + b.detail + ")" : ""}. Search Logs Insights for the request ID below to follow it through every service.`;
+    $("alert").classList.add("show");
+    $("stBadge").textContent = "Unknown"; $("stBadge").className = "badge bad";
+    waterfall(null, b.dependency);
+  }
+
+  function waterfall(t, failed){
+    const rows = [["gateway","gateway_total"],["orders","orders"],["orders db","orders_db"],["customers","customers"],["catalog","catalog"],["inventory","inventory"]];
+    const max = t ? Math.max(...rows.map(([,k]) => t[k]||0), 1) : 1;
+    let offset = 0;
+    $("waterfall").innerHTML = rows.map(([label,k]) => {
+      if (!t){ const bad = failed && (label === failed || label==="gateway" || label==="orders");
+        return `<div class="row"><span>${label}</span><div class="track"><div class="fill ${bad?"err":""}" style="left:0;width:${bad?100:0}%"></div></div><span class="ms">${label===failed?"down":bad?"503":"—"}</span></div>`; }
+      const v = t[k]||0, w = Math.max(v/max*100, 1.5);
+      let left = 0;
+      if (["orders_db","customers","catalog","inventory"].includes(k)){ left = offset/max*100; offset += v; }
+      const cls = v >= SLOW_MS ? "slow" : "";
+      return `<div class="row"><span>${label}</span><div class="track"><div class="fill ${cls}" style="left:${left}%;width:${w}%"></div></div><span class="ms">${v.toFixed(1)}</span></div>`;
+    }).join("");
+  }
+
+  function spark(){
+    const W=300,H=56,n=24, pts = history.slice(-n);
+    if (!pts.length){ $("spark").innerHTML=""; return; }
+    const max = Math.max(...pts.map(p=>p.ms), SLOW_MS*1.2);
+    const x = i => (pts.length===1 ? W : i/(pts.length-1)*W), y = v => H-4-(v/max)*(H-8);
+    const line = pts.map((p,i)=>`${i?"L":"M"}${x(i).toFixed(1)},${y(p.ms).toFixed(1)}`).join(" ");
+    const thr = y(SLOW_MS).toFixed(1);
+    $("spark").innerHTML = `<line x1="0" x2="${W}" y1="${thr}" y2="${thr}" stroke="#B93A26" stroke-dasharray="4 4" stroke-width="1" opacity=".5"/>
+      <path d="${line} L${W},${H} L0,${H} Z" fill="#0F5C55" opacity=".08"/><path d="${line}" fill="none" stroke="#0F5C55" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      ${pts.map((p,i)=>p.ok?"":`<circle cx="${x(i)}" cy="${H-6}" r="3.5" fill="#B93A26"/>`).join("")}`;
+  }
+
+  async function run(){
+    const btn = $("runBtn"); btn.disabled = true; btn.classList.add("busy"); $("runLabel").textContent = "Checking out…";
+    let r;
+    try {
+      if (!demo) r = await liveCheckout(current);
+    } catch (e) { demo = true; }
+    if (demo){ await new Promise(ok => setTimeout(ok, sim==="slow" ? 900 : 260)); r = demoCheckout(current); }
+    $("demoPill").hidden = !demo; $("sim").classList.toggle("show", demo);
+    $("rid").textContent = r.rid || "request id —";
+    $("mStatus").textContent = `HTTP ${r.status}`;
+    $("mLatency").textContent = `${r.ms.toFixed(0)} ms end-to-end`;
+    const ok = r.status === 200;
+    if (ok) renderOk(r); else renderFail(r);
+    const slow = ok && r.ms >= SLOW_MS;
+    setLive(ok ? (slow ? "warn":"ok") : "bad", ok ? (slow ? "Degraded · slow" : "All services healthy") : "Checkout failing");
+    history.push({ms: ok ? r.ms : 0, ok}); spark();
+    btn.disabled = false; btn.classList.remove("busy");
+    $("runLabel").textContent = ok ? (r.body.checkout_status === "CONFIRMED" ? "Run checkout again" : "Join waitlist") : "Retry checkout";
+  }
+
+  // ---------- events ----------
+  $("orderChips").addEventListener("click", e => { const b = e.target.closest("[data-order]"); if(!b) return; current = b.dataset.order; chips(); run(); });
+  $("runBtn").addEventListener("click", run);
+  $("copyRid").addEventListener("click", () => { const t = $("rid").textContent; try { navigator.clipboard.writeText(t); $("copyRid").textContent="Copied"; setTimeout(()=>$("copyRid").textContent="Copy",1200);} catch(e){} });
+  $("auto").addEventListener("change", e => { clearInterval(timer); if (e.target.checked) timer = setInterval(run, 5000); });
+  $("sim").addEventListener("click", e => { const b = e.target.closest("[data-sim]"); if(!b) return;
+    sim = sim === b.dataset.sim ? null : b.dataset.sim;
+    document.querySelectorAll("[data-sim]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.sim === sim))); run(); });
+
+  chips(); run();
+})();
+</script>
+</body>
+</html>

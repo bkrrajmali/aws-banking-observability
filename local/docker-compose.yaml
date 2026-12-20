@@ -1,0 +1,37 @@
+# Laptop-only stack (no AWS): password auth instead of IAM, metrics printed instead of published.
+#   docker compose -f local/docker-compose.yaml up --build
+#   open http://localhost:8080
+x-svc: &svc
+  build: ../apps/microservices
+  environment: &env
+    DB_HOST: postgres
+    DB_NAME: bankdb
+    DB_AUTH_MODE: password
+    DB_SSLMODE: disable
+    DB_PASSWORD: local-dev-only
+    ORDERS_URL: http://orders:8080
+    CUSTOMERS_URL: http://customers:8080
+    CATALOG_URL: http://catalog:8080
+    INVENTORY_URL: http://inventory:8080
+  depends_on:
+    bootstrap: { condition: service_completed_successfully }
+services:
+  postgres:
+    image: postgres:16
+    environment: { POSTGRES_USER: bankadmin, POSTGRES_PASSWORD: bankadmin, POSTGRES_DB: bankdb }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "bankadmin"], interval: 2s, retries: 30 }
+  bootstrap:
+    build: ../apps/microservices
+    command: ["python", "-m", "jobs.db_bootstrap"]
+    environment: { DB_HOST: postgres, DB_NAME: bankdb, BOOTSTRAP_MODE: local, MASTER_USER: bankadmin, MASTER_PASSWORD: bankadmin, LOCAL_ROLE_PASSWORD: local-dev-only }
+    depends_on: { postgres: { condition: service_healthy } }
+  customers: { <<: *svc, environment: { <<: *env, APP_SERVICE: customers, DB_USER: svc_customers } }
+  catalog:   { <<: *svc, environment: { <<: *env, APP_SERVICE: catalog, DB_USER: svc_catalog } }
+  inventory: { <<: *svc, environment: { <<: *env, APP_SERVICE: inventory, DB_USER: svc_inventory, INVENTORY_SQL_DELAY_SECONDS: "${INVENTORY_SQL_DELAY_SECONDS:-0}" } }
+  orders:    { <<: *svc, environment: { <<: *env, APP_SERVICE: orders, DB_USER: svc_orders } }
+  gateway:   { <<: *svc, environment: { <<: *env, APP_SERVICE: gateway }, ports: ["8080:8080"] }
+  canary:
+    build: ../apps/microservices
+    command: ["sh", "-c", "while true; do python -m jobs.checkout_canary; sleep 60; done"]
+    environment: { CHECKOUT_URL: "http://gateway:8080/checkout?order_id=ORD-1001", METRICS_DRY_RUN: "1" }
+    depends_on: [gateway]

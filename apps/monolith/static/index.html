@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kestrel Bank · Branch Operations</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/latin-400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5/latin-600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fraunces@5/latin-500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5/latin-400.css">
+<style>
+  :root{--bg:#0B1422;--panel:#111D30;--panel-2:#16243B;--line:#22324D;--ink:#E8EEF6;--ink-2:#A9B6C9;--ink-3:#6E7E96;
+    --brass:#D4AF6A;--teal:#3FB6A8;--ok:#43C08A;--bad:#F0715B;--warn:#E8B24C;
+    --sans:"Inter",ui-sans-serif,system-ui,sans-serif;--serif:"Fraunces",Georgia,serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+  *{box-sizing:border-box} body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1A2C4A 0%,transparent 60%),var(--bg);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh}
+  .wrap{max-width:1200px;margin:0 auto;padding:22px 24px 48px}
+  .top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .brand{display:flex;gap:10px;align-items:center;font-family:var(--serif);font-size:20px}
+  .sub{color:var(--ink-3);border-left:1px solid var(--line);padding-left:14px}
+  .sp{flex:1}
+  .pill{display:inline-flex;gap:7px;align-items:center;padding:5px 11px;border:1px solid var(--line);border-radius:999px;font-size:12px;font-weight:600;color:var(--ink-2);background:rgba(255,255,255,.02)}
+  .pill.demo{color:var(--brass);border-color:#5A4A2A}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ink-3)} .dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)} .dot.bad{background:var(--bad);box-shadow:0 0 10px var(--bad)}
+  h1{font-family:var(--serif);font-weight:500;font-size:34px;letter-spacing:-.02em;margin:26px 0 4px}
+  .lead{color:var(--ink-2);margin:0 0 22px}
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+  @media(max-width:900px){.tiles{grid-template-columns:repeat(2,1fr)}}
+  .tile{background:linear-gradient(180deg,var(--panel-2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+  .tile .k{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3)}
+  .tile .v{font-family:var(--serif);font-size:28px;margin-top:4px;letter-spacing:-.01em}
+  .tile .s{font-size:12px;color:var(--ink-2);margin-top:2px;font-family:var(--mono)}
+  .tile.ok{border-color:#245443} .tile.bad{border-color:#6A2E25;background:linear-gradient(180deg,#2A1A1C,#1B1418)}
+  .tile.ok .v{color:var(--ok)} .tile.bad .v{color:var(--bad)}
+  .grid{display:grid;grid-template-columns:3fr 2fr;gap:14px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+  .panel h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin:0 0 14px;font-weight:600;display:flex;justify-content:space-between}
+  .atm{margin-bottom:16px} .atm:last-child{margin-bottom:0}
+  .atm .hd{display:flex;justify-content:space-between;margin-bottom:8px;font-weight:600}
+  .bar{display:grid;grid-template-columns:52px 1fr 110px;gap:10px;align-items:center;font-size:12px;margin:6px 0}
+  .track{height:10px;background:#0C1626;border-radius:6px;overflow:hidden;border:1px solid #1C2A42}
+  .fill{height:100%;border-radius:6px;background:linear-gradient(90deg,var(--teal),#7FD8CB);transition:width .5s}
+  .fill.low{background:linear-gradient(90deg,var(--warn),#F3D08A)}
+  .num{font-family:var(--mono);color:var(--ink-2);text-align:right}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font-weight:600;color:var(--ink-3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:0 0 8px}
+  td{padding:9px 0;border-top:1px solid var(--line)} td.r{text-align:right;font-family:var(--mono)}
+  .tag{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600}
+  .tag.ok{background:rgba(67,192,138,.12);color:var(--ok)} .tag.warn{background:rgba(232,178,76,.12);color:var(--warn)} .tag.bad{background:rgba(240,113,91,.12);color:var(--bad)}
+  .events{font-family:var(--mono);font-size:12px;max-height:220px;overflow:auto;display:grid;gap:4px}
+  .events div{color:var(--ink-2)} .events .e{color:var(--bad)}
+  .down{display:none;padding:14px 16px;border-radius:12px;background:#2A1A1C;border:1px solid #6A2E25;color:#F7B9AD;margin-bottom:14px}
+  .down.show{display:block}
+  .sim{display:none;margin-top:12px} .sim.show{display:block}
+  .sim button{background:transparent;border:1px dashed #5A4A2A;color:var(--brass);border-radius:10px;padding:6px 10px;font:600 12px var(--sans);cursor:pointer}
+  .sim button[aria-pressed=true]{background:var(--brass);color:#1A1408;border-style:solid}
+  .dbgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+  @media(max-width:900px){.dbgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .dbs{background:#0C1626;border:1px solid #1C2A42;border-radius:12px;padding:12px 14px}
+  .dbs .k{font-size:11px;color:var(--ink-3);letter-spacing:.04em}
+  .dbs .v{font-family:var(--mono);font-size:20px;margin-top:2px}
+  .dbs .meter{height:6px;border-radius:4px;background:#1C2A42;margin-top:8px;overflow:hidden}
+  .dbs .meter i{display:block;height:100%;background:var(--teal);border-radius:4px;transition:width .5s}
+  .dbs.warn .v{color:var(--warn)} .dbs.warn .meter i{background:var(--warn)}
+  .scopes{display:flex;gap:8px;flex-wrap:wrap;margin:-8px 0 18px}
+  .blur{filter:blur(2px);opacity:.45;transition:.3s}
+  @media(max-width:700px){.sub,.pill.env{display:none} .wrap{padding:16px 16px 40px} h1{font-size:28px} .bar{grid-template-columns:44px 1fr 96px} td:nth-child(3),th:nth-child(3){display:none}}
+  footer{text-align:center;color:var(--ink-3);font-size:12px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#D4AF6A"/><path d="M8 23 L16 8 L24 23 M11.5 17.5 H20.5" stroke="#0B1422" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Kestrel Bank</div>
+    <div class="sub" id="branchName">Branch operations</div>
+    <div class="sp"></div>
+    <span class="pill demo" id="demoPill" hidden>Demo data</span>
+    <span class="pill env">EC2 · systemd · local PostgreSQL</span>
+    <span class="pill"><span class="dot" id="dot"></span><span id="overall">Checking…</span></span>
+  </div>
+
+  <h1>Cash &amp; card readiness</h1>
+  <p class="lead">Live view of ATM cassettes, card stock and branch accounts, served by a single process with its own self-managed database.</p>
+  <div class="scopes"><span class="pill">Monitoring scope: EC2 app + IaaS PostgreSQL</span><span class="pill">Dashboard banking-obs-ec2</span><span class="pill">SNS banking-obs-ec2-alarms</span></div>
+
+  <div class="tiles">
+    <div class="tile" id="tProc"><div class="k">Process · /healthz</div><div class="v" id="vProc">—</div><div class="s" id="sProc">—</div></div>
+    <div class="tile" id="tDb"><div class="k">Database · /stock</div><div class="v" id="vDb">—</div><div class="s" id="sDb">—</div></div>
+    <div class="tile"><div class="k">Cash in ATMs</div><div class="v" id="vCash">—</div><div class="s" id="sCash">2 machines</div></div>
+    <div class="tile"><div class="k">Cards to reorder</div><div class="v" id="vReorder">—</div><div class="s">at or below reorder level</div></div>
+  </div>
+
+  <div class="down" id="down"><b>PostgreSQL is unreachable.</b> The app process is still up (/healthz 200) but every database-backed page returns HTTP 503. Check <code>systemctl status postgresql</code> via Session Manager.</div>
+
+  <div class="panel" id="dbPanel" style="margin-bottom:14px"><h2><span>Self-managed PostgreSQL on this instance · /api/dbstats</span><span id="dbVer"></span></h2>
+    <div class="dbgrid">
+      <div class="dbs" id="dConn"><div class="k">Connections</div><div class="v">—</div><div class="meter"><i style="width:0"></i></div></div>
+      <div class="dbs" id="dLong"><div class="k">Longest active query</div><div class="v">—</div><div class="meter"><i style="width:0"></i></div></div>
+      <div class="dbs" id="dHit"><div class="k">Buffer cache hit</div><div class="v">—</div><div class="meter"><i style="width:0"></i></div></div>
+      <div class="dbs" id="dSize"><div class="k">Database size</div><div class="v">—</div></div>
+      <div class="dbs" id="dUp"><div class="k">PostgreSQL uptime</div><div class="v">—</div></div>
+    </div>
+    <p style="margin:12px 0 0;font-size:12px;color:var(--ink-3)">The systemd timer publishes these every minute to CloudWatch (Component=postgresql). Alarms: connections &gt; 80%, query &gt; 30 s, cache hit &lt; 90%, any deadlock.</p>
+  </div>
+
+  <div class="grid">
+    <div class="panel" id="atmPanel"><h2><span>ATM cassettes</span><span id="dbms"></span></h2><div id="atms"></div></div>
+    <div style="display:grid;gap:14px">
+      <div class="panel" id="cardPanel"><h2>Card stock</h2><table><thead><tr><th>Card</th><th style="text-align:right">On hand</th><th></th></tr></thead><tbody id="cards"></tbody></table></div>
+      <div class="panel"><h2>Health events</h2><div class="events" id="events"></div>
+        <div class="sim" id="sim"><button type="button" id="simBtn" aria-pressed="false">Drill 3 · Stop local PostgreSQL</button></div></div>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:14px" id="acctPanel"><h2>Branch accounts</h2>
+    <table><thead><tr><th>Account</th><th>Holder</th><th>Product</th><th style="text-align:right">Balance</th><th style="text-align:right">Status</th></tr></thead><tbody id="accts"></tbody></table></div>
+  <footer>Fictional bank · synthetic data · AWS observability training lab</footer>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const inr = v => new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(Number(v));
+  const isStatic = location.protocol === "file:" || location.protocol === "blob:" || location.pathname.endsWith(".html");
+  let demo = isStatic, pgDown = false, started = Date.now();
+  const DEMO = {
+    branch:{branch_code:"KSTL0001042",name:"Andheri West Branch",city:"Mumbai",ifsc:"KSTL0001042"},
+    atm:[["ATM-AW-01","Lobby",500,1850],["ATM-AW-01","Lobby",200,1420],["ATM-AW-01","Lobby",100,640],["ATM-AW-02","Drive-through",500,920],["ATM-AW-02","Drive-through",200,2210],["ATM-AW-02","Drive-through",100,300]],
+    cards:[["Credit · Platinum Rewards",140,50],["Debit · Classic",420,100],["Debit · Platinum",85,100],["Prepaid · Forex",36,40]],
+    accts:[["CA-1042-000027","Shreeji Traders LLP","Current Account Pro","2479900.00","ACTIVE"],["FD-1042-000391","Rohan D'Souza","Fixed Deposit 1Y @ 7.1%","500000.00","ACTIVE"],["SB-1042-000118","Meera Kulkarni","Savings Max","184250.75","ACTIVE"],["SB-1042-000406","Ishaan Verma","Savings Zero Balance","8420.10","KYC_REVIEW"]]
+  };
+  const fake = (status, body) => ({status, body, ms: Math.round(2 + Math.random()*8)});
+  function demoGet(path){
+    if (path === "/healthz") return fake(200,{status:"ok",pid:4211,uptime_s:Math.round((Date.now()-started)/1000)+86400});
+    if (pgDown) return fake(503,{status:"unavailable",error:"database_unreachable",detail:"connection to server on socket \"/run/postgresql/.s.PGSQL.5432\" failed"});
+    if (path === "/stock"){ const a = DEMO.atm.map(([atm_id,location,denomination,notes_loaded]) => ({atm_id,location,denomination,notes_loaded,notes_capacity:2500,fill_pct:Math.round(notes_loaded/25*10)/10,value_inr:denomination*notes_loaded}));
+      return fake(200,{status:"ok",branch:DEMO.branch,atm_cassettes:a,card_stock:DEMO.cards.map(([card_type,units_on_hand,reorder_level])=>({card_type,units_on_hand,reorder_level,reorder:units_on_hand<=reorder_level})),cash_total_inr:a.reduce((s,c)=>s+c.value_inr,0),db_latency_ms:Math.round((1+Math.random()*3)*10)/10}); }
+    if (path === "/api/dbstats") return fake(200,{status:"ok",version:"16.8",connections:3+Math.round(Math.random()*4),max_connections:100,connections_used_pct:0,longest_query_s:Math.round(Math.random()*4)/10,cache_hit_pct:99.2+Math.round(Math.random()*7)/10,deadlocks_total:0,db_size_bytes:8123456+Math.round(Math.random()*20000),uptime_s:Math.round((Date.now()-started)/1000)+259200});
+    return fake(200,{status:"ok",accounts:DEMO.accts.map(([account_no,holder,product,balance_inr,status])=>({account_no,holder,product,balance_inr,status}))});
+  }
+  async function get(path){
+    if (!demo){ try { const t = performance.now(); const r = await fetch(path,{cache:"no-store"}); if (!(r.headers.get("content-type")||"").includes("application/json")) throw new Error("no backend"); return {status:r.status, body: await r.json().catch(()=>({})), ms: Math.round(performance.now()-t)}; } catch(e){ demo = true; } }
+    return demoGet(path);
+  }
+  const events = [];
+  function event(msg, bad){ const t = new Date().toLocaleTimeString("en-IN",{hour12:false}); events.unshift(`<div class="${bad?"e":""}">${t}  ${msg}</div>`); $("events").innerHTML = events.slice(0,30).join(""); }
+  let last = {};
+  async function tick(){
+    const [h, s, a, d] = await Promise.all([get("/healthz"), get("/stock"), get("/api/summary"), get("/api/dbstats")]);
+    $("demoPill").hidden = !demo; $("sim").classList.toggle("show", demo);
+    const procOk = h.status === 200, dbOk = s.status === 200;
+    $("tProc").className = "tile " + (procOk ? "ok":"bad"); $("vProc").textContent = procOk ? "Running" : "Down";
+    $("sProc").textContent = procOk ? `HTTP 200 · pid ${h.body.pid} · up ${Math.floor(h.body.uptime_s/3600)}h` : `HTTP ${h.status}`;
+    $("tDb").className = "tile " + (dbOk ? "ok":"bad"); $("vDb").textContent = dbOk ? "Ready" : "Unavailable";
+    $("sDb").textContent = dbOk ? `HTTP 200 · query ${s.body.db_latency_ms} ms` : `HTTP ${s.status} · ${s.body.error||"error"}`;
+    $("down").classList.toggle("show", procOk && !dbOk);
+    ["atmPanel","cardPanel","acctPanel","dbPanel"].forEach(id => $(id).classList.toggle("blur", !dbOk));
+    if (d.status === 200) renderDb(d.body);
+    $("dot").className = "dot " + (procOk && dbOk ? "ok":"bad"); $("overall").textContent = procOk && dbOk ? "Branch healthy" : (procOk ? "Degraded · database down" : "Branch offline");
+    if (last.proc !== procOk) event(`/healthz → ${h.status}`, !procOk);
+    if (last.db !== dbOk) event(`/stock → ${s.status}${dbOk?"":" · "+(s.body.error||"")}`, !dbOk);
+    last = {proc:procOk, db:dbOk};
+    if (!dbOk) return;
+    const b = s.body;
+    if (b.branch) $("branchName").textContent = `${b.branch.name} · IFSC ${b.branch.ifsc}`;
+    $("vCash").textContent = inr(b.cash_total_inr); $("dbms").textContent = `${b.db_latency_ms} ms`;
+    const reorder = b.card_stock.filter(c => c.reorder).length; $("vReorder").textContent = reorder;
+    const byAtm = {}; b.atm_cassettes.forEach(c => (byAtm[c.atm_id] ||= {loc:c.location, rows:[]}).rows.push(c));
+    $("atms").innerHTML = Object.entries(byAtm).map(([id,{loc,rows}]) => `<div class="atm"><div class="hd"><span>${id} <span style="color:var(--ink-3);font-weight:400">· ${loc}</span></span><span class="num">${inr(rows.reduce((s,r)=>s+r.value_inr,0))}</span></div>
+      ${rows.map(r => `<div class="bar"><span>₹${r.denomination}</span><div class="track"><div class="fill ${r.fill_pct<30?"low":""}" style="width:${r.fill_pct}%"></div></div><span class="num">${r.notes_loaded.toLocaleString("en-IN")} notes · ${r.fill_pct}%</span></div>`).join("")}</div>`).join("");
+    $("cards").innerHTML = b.card_stock.map(c => `<tr><td>${c.card_type}</td><td class="r">${c.units_on_hand}</td><td class="r"><span class="tag ${c.reorder?"warn":"ok"}">${c.reorder?"Reorder":"OK"}</span></td></tr>`).join("");
+    if (a.status === 200) $("accts").innerHTML = a.body.accounts.map(x => `<tr><td style="font-family:var(--mono);font-size:12px">${x.account_no}</td><td>${x.holder}</td><td style="color:var(--ink-2)">${x.product}</td><td class="r">${inr(x.balance_inr)}</td><td class="r"><span class="tag ${x.status==="ACTIVE"?"ok":"warn"}">${x.status.replace("_"," ")}</span></td></tr>`).join("");
+  }
+  function stat(id, value, pct, warn){ const el = $(id); el.querySelector(".v").textContent = value; el.classList.toggle("warn", !!warn); const m = el.querySelector(".meter i"); if (m) m.style.width = Math.max(2, Math.min(100, pct)) + "%"; }
+  function renderDb(x){
+    const pct = x.connections_used_pct || Math.round(x.connections / x.max_connections * 1000) / 10;
+    $("dbVer").textContent = "PostgreSQL " + x.version;
+    stat("dConn", `${x.connections} / ${x.max_connections}`, pct, pct > 80);
+    stat("dLong", `${x.longest_query_s.toFixed(1)} s`, x.longest_query_s / 30 * 100, x.longest_query_s > 30);
+    stat("dHit", `${x.cache_hit_pct.toFixed(1)}%`, x.cache_hit_pct, x.cache_hit_pct < 90);
+    stat("dSize", `${(x.db_size_bytes / 1048576).toFixed(1)} MB`);
+    const up = x.uptime_s; stat("dUp", up >= 86400 ? `${Math.floor(up/86400)}d ${Math.floor(up%86400/3600)}h` : `${Math.floor(up/3600)}h ${Math.floor(up%3600/60)}m`);
+  }
+  $("simBtn").addEventListener("click", () => { pgDown = !pgDown; $("simBtn").setAttribute("aria-pressed", String(pgDown)); $("simBtn").textContent = pgDown ? "Drill 3 · Start PostgreSQL again" : "Drill 3 · Stop local PostgreSQL"; event(pgDown ? "systemctl stop postgresql (simulated)" : "systemctl start postgresql (simulated)", pgDown); tick(); });
+  tick(); setInterval(tick, 5000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Local, AWS-free end-to-end test of the application logic:
+#   - throwaway PostgreSQL cluster (two databases: bankdb for EKS services, branchbank for the monolith)
+#   - db_bootstrap in local mode, twice (idempotency)
+#   - 5 microservices on 127.0.0.1:18080-18084, canary in METRICS_DRY_RUN mode
+#   - monolith + its healthcheck script (dry-run)
+#   - the three drills replayed locally
+# Requires: python3 with requirements.txt installed, PostgreSQL server binaries (initdb, pg_ctl), curl, jq.
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WORK="$(mktemp -d /tmp/kestrel-local.XXXX)"
+PGPORT_LOCAL=55432
+PIDS=()
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); echo "  PASS $*"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL $*"; }
+step(){ echo; echo "==> $*"; }
+
+PGBIN="$(dirname "$(command -v pg_ctl 2>/dev/null || ls -d /usr/lib/postgresql/*/bin/pg_ctl 2>/dev/null | sort -V | tail -1)")"
+[ -x "$PGBIN/pg_ctl" ] || { echo "PostgreSQL server binaries not found"; exit 1; }
+AS=(); if [ "$(id -u)" = 0 ]; then id postgres >/dev/null 2>&1 || useradd -r postgres; chown -R postgres "$WORK"; AS=(runuser -u postgres --); fi
+
+cleanup() {
+  for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done
+  "${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -m fast stop >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+step "Start throwaway PostgreSQL on :$PGPORT_LOCAL"
+"${AS[@]}" "$PGBIN/initdb" -D "$WORK/pg" -U bankadmin --auth=trust -E UTF8 --locale=C >/dev/null
+"${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -o "-p $PGPORT_LOCAL -k $WORK -c listen_addresses=127.0.0.1" -l "$WORK/pg.log" -w start >/dev/null
+PSQL=(psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U bankadmin -v ON_ERROR_STOP=1 -q)
+"${PSQL[@]}" -d postgres -c "CREATE DATABASE bankdb" -c "CREATE ROLE branchapp LOGIN PASSWORD 'branch'" -c "CREATE DATABASE branchbank OWNER branchapp"
+ok "postgres up"
+
+export DB_HOST=127.0.0.1 DB_PORT=$PGPORT_LOCAL DB_NAME=bankdb DB_AUTH_MODE=password DB_SSLMODE=disable DB_PASSWORD=local-dev-only
+step "DB bootstrap (local mode) — run twice to prove idempotency"
+cd "$ROOT/apps/microservices"
+for i in 1 2; do
+  BOOTSTRAP_MODE=local MASTER_USER=bankadmin MASTER_PASSWORD=x LOCAL_ROLE_PASSWORD=local-dev-only python3 -m jobs.db_bootstrap | tail -1
+done
+rows=$("${PSQL[@]}" -d bankdb -tAc "select count(*) from orders.card_orders")
+[ "$rows" = 4 ] && ok "seed rows stable after 2 runs (orders=$rows)" || bad "orders rows=$rows"
+denied=$(psql "postgresql://svc_catalog:local-dev-only@127.0.0.1:$PGPORT_LOCAL/bankdb" -tAc "select count(*) from customers.account_holders" 2>&1 || true)
+[[ "$denied" == *"permission denied"* ]] && ok "schema isolation: svc_catalog cannot read customers schema" || bad "svc_catalog read customers: $denied"
+
+step "Start the five services"
+declare -A SVC_PORT=([gateway]=18080 [orders]=18081 [customers]=18082 [catalog]=18083 [inventory]=18084)
+declare -A USER_=([gateway]=none [orders]=svc_orders [customers]=svc_customers [catalog]=svc_catalog [inventory]=svc_inventory)
+export ORDERS_URL=http://127.0.0.1:18081 CUSTOMERS_URL=http://127.0.0.1:18082 CATALOG_URL=http://127.0.0.1:18083 INVENTORY_URL=http://127.0.0.1:18084
+start_svc() {
+  local s=$1; shift
+  env "$@" APP_SERVICE="$s" PORT="${SVC_PORT[$s]}" DB_USER="${USER_[$s]}" python3 -m bankapp.server >>"$WORK/$s.log" 2>&1 &
+  PIDS+=($!); eval "PID_$s=$!"
+}
+for s in customers catalog inventory orders gateway; do start_svc "$s"; done
+for s in "${!SVC_PORT[@]}"; do
+  for _ in $(seq 1 50); do curl -sf "127.0.0.1:${SVC_PORT[$s]}/healthz" >/dev/null && break; sleep 0.2; done
+  curl -sf "127.0.0.1:${SVC_PORT[$s]}/healthz" >/dev/null && ok "$s /healthz" || bad "$s not healthy"
+done
+
+step "Checkout + request-ID propagation"
+RID=local-$(date +%s)
+code=$(curl -s -o "$WORK/co.json" -w '%{http_code}' -H "X-Request-ID: $RID" "127.0.0.1:18080/checkout?order_id=ORD-1001")
+[ "$code" = 200 ] && ok "GET /checkout 200" || bad "GET /checkout $code"
+jq -c '{checkout_status, total: .pricing.total_due, timings_ms}' "$WORK/co.json"
+for s in gateway orders customers catalog inventory; do
+  grep -q "\"request_id\": \"$RID\"" "$WORK/$s.log" && ok "request_id in $s log" || bad "request_id missing in $s log"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' "127.0.0.1:18080/checkout?order_id=ORD-1004")
+[ "$code" = 200 ] && [ "$(curl -s '127.0.0.1:18080/checkout?order_id=ORD-1004' | jq -r .checkout_status)" = WAITLISTED ] && ok "out-of-stock order -> WAITLISTED" || bad "ORD-1004 handling"
+html=$(curl -s 127.0.0.1:18080/); [[ "$html" == *"Kestrel Bank"* ]] && ok "gateway serves the web app at /" || bad "web app not served"
+
+step "Canary (dry-run metrics)"
+CHECKOUT_URL="http://127.0.0.1:18080/checkout?order_id=ORD-1001" METRICS_DRY_RUN=1 python3 -m jobs.checkout_canary > "$WORK/canary.out" && ok "canary PASS" || bad "canary failed"
+grep -q '"result": "PASS"' "$WORK/canary.out" && grep -q '"MetricName": "Latency"' "$WORK/canary.out" && ok "canary emits Availability=1 + Latency" || bad "canary output"
+
+step "Drill 1 (local): inventory down"
+kill "$PID_inventory"; sleep 0.5
+code=$(curl -s -o "$WORK/d1.json" -w '%{http_code}' "127.0.0.1:18080/checkout")
+[ "$code" = 503 ] && [ "$(jq -r .dependency "$WORK/d1.json")" = inventory ] && ok "checkout 503 dependency=inventory" || bad "drill1 got $code $(cat "$WORK/d1.json")"
+CHECKOUT_URL="http://127.0.0.1:18080/checkout" METRICS_DRY_RUN=1 python3 -m jobs.checkout_canary > "$WORK/canary1.out" && bad "canary should fail" || ok "canary FAIL -> Availability=0"
+grep -q '"Value": 0' "$WORK/canary1.out" && ! grep -q Latency "$WORK/canary1.out" && ok "no Latency datapoint on failure" || bad "canary failure metrics"
+
+step "Drill 2 (local): 2.5 s SQL delay"
+start_svc inventory INVENTORY_SQL_DELAY_SECONDS=2.5
+for _ in $(seq 1 50); do curl -sf 127.0.0.1:18084/healthz >/dev/null && break; sleep 0.2; done
+read -r code t < <(curl -s -o "$WORK/d2.json" -w '%{http_code} %{time_total}\n' "127.0.0.1:18080/checkout")
+ms=$(python3 -c "print(int(float('$t')*1000))")
+[ "$code" = 200 ] && [ "$ms" -ge 2500 ] && ok "checkout 200 in ${ms} ms (latency alarm would fire > 2000)" || bad "drill2 $code ${ms}ms"
+jq -c .timings_ms "$WORK/d2.json"
+kill "$PID_inventory"; sleep 0.3; start_svc inventory
+
+step "Monolith (EC2 app) against local PostgreSQL"
+PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql"
+PGPASSWORD=branch psql -h 127.0.0.1 -p "$PGPORT_LOCAL" -U branchapp -d branchbank -v ON_ERROR_STOP=1 -q -f "$ROOT/apps/monolith/seed.sql" && ok "monolith seed idempotent"
+PGHOST=127.0.0.1 PGPORT=$PGPORT_LOCAL PGUSER=branchapp PGPASSWORD=branch PORT=18090 APP_LOG_FILE="$WORK/monolith.log" \
+  python3 "$ROOT/apps/monolith/branch_monolith.py" >/dev/null 2>&1 & PIDS+=($!)
+for _ in $(seq 1 50); do curl -sf 127.0.0.1:18090/healthz >/dev/null && break; sleep 0.2; done
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 200 ] && ok "monolith /stock 200" || bad "monolith /stock"
+curl -s 127.0.0.1:18090/stock | jq -c '{branch: .branch.name, cash_total_inr, cassettes: (.atm_cassettes|length)}'
+cat > "$WORK/hc.env" <<EOF
+PORT=18090
+PGHOST=127.0.0.1
+PGPORT=$PGPORT_LOCAL
+PGDATABASE=branchbank
+METRICS_DRY_RUN=1
+PG_ADMIN_USER=bankadmin
+HC_STATE_DIR=$WORK/hcstate
+EOF
+hc() { ( set -a; . "$WORK/hc.env"; set +a; PATH="$PGBIN:$PATH" bash "$ROOT/apps/monolith/branch-healthcheck.sh" ); }
+out=$(hc | tail -1); echo "  $out"
+[[ "$out" == *'"stock_ok":1'* && "$out" == *'"pg_ready":1'* ]] && ok "healthcheck script: stock_ok=1 pg_ready=1" || bad "healthcheck $out"
+echo "$out" | jq -e '.postgres.connections >= 0 and .postgres.cache_hit_pct > 0 and .postgres.db_size_bytes > 0' >/dev/null \
+  && ok "healthcheck publishes self-managed PostgreSQL internals" || bad "no postgres internals in $out"
+dbs=$(curl -s 127.0.0.1:18090/api/dbstats)
+echo "$dbs" | jq -e '.status=="ok" and .max_connections > 0 and (.connections_used_pct|type=="number")' >/dev/null && ok "monolith /api/dbstats 200" || bad "dbstats $dbs"
+
+step "Drill 3 (local): stop PostgreSQL"
+"${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -m fast stop >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/healthz)" = 200 ] && ok "monolith /healthz still 200" || bad "healthz"
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 503 ] && ok "monolith /stock 503" || bad "stock not 503"
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/api/dbstats)" = 503 ] && ok "monolith /api/dbstats 503" || bad "dbstats not 503"
+out=$(hc | tail -1); echo "  $out"
+[[ "$out" == *'"stock_ok":0'* && "$out" == *'"pg_ready":0'* && "$out" == *'"postgres":{}'* ]] && ok "healthcheck script: stock_ok=0 pg_ready=0, DB internals skipped" || bad "healthcheck $out"
+grep -q '"status": 503' "$WORK/monolith.log" && ok "503 logged as structured JSON" || bad "no 503 in monolith log"
+"${AS[@]}" "$PGBIN/pg_ctl" -D "$WORK/pg" -o "-p $PGPORT_LOCAL -k $WORK -c listen_addresses=127.0.0.1" -l "$WORK/pg.log" -w start >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:18090/stock)" = 200 ] && ok "recovery: /stock 200 after restart" || bad "no recovery"
+
+echo; echo "Local E2E: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

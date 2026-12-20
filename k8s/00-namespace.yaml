@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: banking
+  labels:
+    app.kubernetes.io/part-of: banking-checkout
+    pod-security.kubernetes.io/enforce: baseline # restricted would reject the injected ADOT init container
+    pod-security.kubernetes.io/warn: restricted

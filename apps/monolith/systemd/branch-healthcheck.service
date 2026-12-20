@@ -1,0 +1,8 @@
+[Unit]
+Description=Kestrel Bank branch synthetic check (/stock + pg_isready -> CloudWatch)
+After=branch-monolith.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/branch-monolith/branch-healthcheck.sh
+TimeoutStartSec=50

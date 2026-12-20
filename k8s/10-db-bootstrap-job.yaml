@@ -1,0 +1,34 @@
+# Idempotent: safe to delete and re-apply at any time (scripts/03-deploy-k8s.sh does).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-bootstrap
+  namespace: banking
+  labels: { app: db-bootstrap, app.kubernetes.io/part-of: banking-checkout }
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: db-bootstrap }
+    spec:
+      serviceAccountName: db-bootstrap
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: db-bootstrap
+          image: ${IMAGE}
+          command: ["python", "-m", "jobs.db_bootstrap"]
+          envFrom: [{ configMapRef: { name: banking-config } }]
+          env:
+            - { name: RDS_SECRET_ARN, value: "${RDS_SECRET_ARN}" }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
