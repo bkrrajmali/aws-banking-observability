@@ -63,7 +63,8 @@ module "logging_eks" {
       pattern          = "{ $.log_processed.level = \"ERROR\" }"
       metric_name      = "AppErrorLogs"
       metric_namespace = local.metric_ns
-      dimensions       = { Application = "eks-banking-checkout", Service = "$.log_processed.service" }
+      # Dimension values must be selectors from the log line (no fixed values).
+      dimensions = { Service = "$.log_processed.service" }
     }
   }
 }
